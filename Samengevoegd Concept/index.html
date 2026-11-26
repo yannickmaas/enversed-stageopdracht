@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Festivalcrew – prototype van het samengevoegde concept: leid bezoekers met hekken naar het hoofdpodium en kies als crew."
+    />
+    <title>Festivalcrew – samengevoegd concept</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%AA%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&amp;display=swap"
+    />
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <nav id="tabs" role="tablist" aria-label="Festivalcrew">
+      <button role="tab" data-t="spelen" aria-selected="true">Spelen</button>
+      <button role="tab" data-t="uitleg" aria-selected="false">Uitleg</button>
+      <button role="tab" data-t="resultaat" aria-selected="false">Resultaat</button>
+    </nav>
+
+    <div id="stage">
+      <canvas
+        id="c"
+        width="792"
+        height="1152"
+        aria-label="Festivalcrew: speel met papieren blokken; kies bij meldingen met touch"
+      ></canvas>
+      <section id="panel" hidden></section>
+    </div>
+
+    <div
+      id="camStatus"
+      data-s="off"
+      role="status"
+      title="Koppeling met camera_bridge.py (ws://127.0.0.1:8765)"
+    >
+      <i></i><span>Camera niet verbonden</span>
+    </div>
+    <p>
+      Hekken zijn de papieren blokken (camera_bridge.py, K = kalibreren). Meldingen kies je met touch.
+    </p>
+
+    <!-- camera.js moet vóór game.js geladen worden -->
+    <script src="js/camera.js"></script>
+    <script src="js/game.js"></script>
+  </body>
+</html>
