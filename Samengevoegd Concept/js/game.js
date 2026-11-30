@@ -14,7 +14,8 @@
   const camOn = () => !!(window.CAM && CAM.state().connected);
   // Fences come only from the paper blocks (camera). Touch is only for the notifications, start and result screens.
   // For testing without camera: index.html?hekken=touch lets you place fences with touch or mouse.
-  const TOUCH_FENCES = /[?&]hekken=touch\b/.test(location.search);
+  // The mobile version (festivalcrew-mobiel) sets window.FC_MOBILE: there are no paper blocks, so fences are placed by touch.
+  const TOUCH_FENCES = !!window.FC_MOBILE || /[?&]hekken=touch\b/.test(location.search);
   const camLayer = document.createElement('canvas');
   camLayer.width = W;
   camLayer.height = H;
@@ -37,9 +38,8 @@
   };
   const NIGHT_S = 40,
     IDLE_S = 25,
-    VISITORS = 10,
-    NEXT_PAUSE = 6,
-    STUCK_S = 10; // day: 10 visitors, strictly one at a time; the next starts 6 s after the previous arrived or got lost
+    NEXT_PAUSE = 2,
+    STUCK_S = 10; // day: visitors spawn every 2 seconds
 
   // ---- Levels: one festival day each, harder every day (canvas units 792 x 1152) ----
   // obst: fixed obstacles (mover: drives between x0 and x1 at v px/s and pushes people) · mud: slows people down
@@ -74,7 +74,7 @@
       stage: { x: 16, y: 952, w: 230, h: 160 },
       obst: [
         { n: 'Foodtruck', x: 430, y: 420, hw: 110, hh: 46, a: 0, col: '#3E8ED0' },
-        { n: 'Hek', x: 250, y: 660, hw: 140, hh: 9, a: 0.22, col: '#9AA3AF' },
+        { n: 'Hek', x: 250, y: 660, hw: 140, hh: 9, a: 0.22, col: '#9A5B34' },
         { n: 'Toiletten', x: 640, y: 790, hw: 62, hh: 74, a: 0, col: '#8C6BC8' },
         { n: 'Merch', x: 150, y: 330, hw: 60, hh: 42, a: 0, col: '#E0337A' },
       ],
@@ -101,9 +101,9 @@
         lampen: [250, 1000],
       },
       cps: [
-        [640, 350],
-        [120, 520],
-        [480, 870],
+        [396, 300],
+        [510, 640],
+        [500, 880],
       ],
       mags: [[660, 590, 150]],
     },
@@ -117,7 +117,7 @@
       stage: { x: 546, y: 952, w: 230, h: 160 },
       obst: [
         { n: 'Foodtruck', x: 380, y: 390, hw: 120, hh: 44, a: 0, col: '#3E8ED0' },
-        { n: 'Hek', x: 560, y: 640, hw: 130, hh: 9, a: -0.25, col: '#9AA3AF' },
+        { n: 'Hek', x: 560, y: 640, hw: 130, hh: 9, a: -0.25, col: '#9A5B34' },
         { n: 'Toiletten', x: 130, y: 780, hw: 58, hh: 70, a: 0, col: '#8C6BC8' },
         { n: 'Merch', x: 660, y: 320, hw: 58, hh: 40, a: 0, col: '#E0337A' },
         { n: 'Bar', x: 330, y: 870, hw: 66, hh: 40, a: 0, col: '#F26B3A' },
@@ -128,7 +128,7 @@
           hw: 46,
           hh: 26,
           a: 0,
-          col: '#FFFFFF',
+          col: '#FFD34D',
           mover: { x0: 110, x1: 680, v: 130 },
         },
       ],
@@ -156,9 +156,9 @@
         lampen: [640, 1010],
       },
       cps: [
-        [150, 380],
-        [620, 470],
-        [430, 760],
+        [300, 300],
+        [230, 620],
+        [440, 820],
       ],
       mags: [[310, 620, 140]],
     },
@@ -173,7 +173,7 @@
       obst: [
         { n: 'Foodtruck', x: 200, y: 380, hw: 100, hh: 42, a: -0.12, col: '#3E8ED0' },
         { n: 'Foodtruck', x: 600, y: 380, hw: 100, hh: 42, a: 0.12, col: '#3E8ED0' },
-        { n: 'Hek', x: 396, y: 560, hw: 120, hh: 9, a: 0, col: '#9AA3AF' },
+        { n: 'Hek', x: 396, y: 560, hw: 120, hh: 9, a: 0, col: '#9A5B34' },
         { n: 'Toiletten', x: 80, y: 760, hw: 54, hh: 70, a: 0, col: '#8C6BC8' },
         { n: 'Bar', x: 712, y: 760, hw: 58, hh: 44, a: 0, col: '#F26B3A' },
         {
@@ -183,7 +183,7 @@
           hw: 46,
           hh: 26,
           a: 0,
-          col: '#FFFFFF',
+          col: '#FFD34D',
           mover: { x0: 150, x1: 650, v: 160 },
         },
       ],
@@ -211,13 +211,31 @@
         lampen: [470, 1020],
       },
       cps: [
-        [120, 250],
-        [680, 570],
-        [230, 630],
+        [396, 300],
+        [520, 600],
+        [396, 820],
       ],
       mags: [
         [600, 880, 150],
         [120, 500, 130],
+      ],
+    },
+    {
+      name: 'Maandag',
+      goal: 7,
+      cps: [
+        [396, 410],
+        [550, 690],
+        [560, 900],
+      ],
+    },
+    {
+      name: 'Dinsdag',
+      goal: 8,
+      cps: [
+        [396, 470],
+        [530, 735],
+        [520, 920],
       ],
     },
   ];
@@ -237,18 +255,30 @@
     MUD,
     SPOTS,
     MAX_FENCES;
+  let addedTerrain = [];
   let CPS = [],
     MAGS = [];
   function setLevel(i) {
+    const day = LEVELS[i];
+    const field = LEVELS[0];
     L = i;
-    LV = LEVELS[i];
+    LV = { ...field, name: day.name, goal: day.goal, cps: day.cps };
     CPS = LV.cps.map(([x, y], k) => ({ x, y, k, flash: -9 }));
     MAGS = LV.mags.map(([x, y, r]) => ({ x, y, r }));
     GATE = LV.gate;
     STAGE = LV.stage;
     MAX_FENCES = LV.fences;
-    MUD = LV.mud.map((m) => ({ ...m }));
-    OBST = LV.obst.map((o) => ({ ...o, mover: o.mover ? { ...o.mover } : null }));
+    MUD = [
+      ...LV.mud,
+      ...addedTerrain.filter((item) => item.kind === 'mud').map((item) => item.value),
+    ].map((m) => ({ ...m }));
+    OBST = [
+      ...LV.obst,
+      ...addedTerrain.filter((item) => item.kind === 'obstacle').map((item) => item.value),
+    ].map((o) => ({
+      ...o,
+      mover: o.mover ? { ...o.mover } : null,
+    }));
     SPOTS = Object.entries(LV.spots).map(([id, [x, y]]) => ({ id, x, y, ...SPOT_TXT[id] }));
   }
   setLevel(0);
@@ -274,10 +304,13 @@
     choiceShown,
     choiceRes,
     battery,
-    banner = null;
+    banner = null,
+    outageBannerShown = false;
 
   function reset() {
     pops = [];
+    banner = null;
+    outageBannerShown = false;
     people = [];
     fences = [];
     sel = null;
@@ -302,20 +335,28 @@
     };
   }
   function go(p, lvl) {
+    const previousPhase = phase;
     phase = p;
     phaseT = 0;
     if (p === 'day') {
-      setLevel(lvl ?? L);
+      const nextLevel = lvl ?? L;
+      if (
+        previousPhase === 'attract' ||
+        (previousPhase === 'result' && passed() && L === LEVELS.length - 1 && nextLevel === 0)
+      )
+        addedTerrain = [];
+      setLevel(nextLevel);
       reset();
       pickGate();
       lastInput = T;
       say(
         `${LV.name}: dagdienst`,
-        `Er komen ${VISITORS} bezoekers, één voor één. Leid er ${LV.goal} naar het hoofdpodium.`,
+        `Bezoekers blijven komen. Leid er ${LV.goal} naar het hoofdpodium.`,
         3,
       );
     }
     if (p === 'attract') {
+      addedTerrain = [];
       setLevel(0);
       reset();
     }
@@ -424,69 +465,158 @@
       ],
     },
   ];
+  const TERRAIN_CARD_SOURCE = CARDS.find((c) => c.t === 'Lange rij bij de bar');
+  const TERRAIN_CARD = {
+    ...TERRAIN_CARD_SOURCE,
+    t: 'Doel bereikt! Kies één obstakel',
+  };
+  const GOAL_TERRAIN_OPTIONS = {
+    bar: {
+      l: 'Voeg één extra bar toe',
+      fx: { sfeer: 6, crew: -6 },
+      mod: 'bar',
+      note: 'Er staat een extra bar op het terrein',
+    },
+    queue: {
+      l: 'Voeg één wachtrij toe',
+      fx: { sfeer: -8 },
+      mod: 'queue',
+      note: 'De rij blokkeert een stuk van het terrein',
+    },
+    mud: {
+      l: 'Maak één modderplas',
+      fx: { schoon: -10 },
+      mod: 'mud',
+      note: 'Er ligt een modderplas op het terrein',
+    },
+    cart: {
+      l: 'Plaats één golfkar',
+      fx: { crew: 6 },
+      mod: 'cart',
+      cause: 'golfkar',
+      note: 'Er rijdt een golfkar over het terrein',
+    },
+  };
+  const MOD_LABELS = {
+    bar: 'Extra bar',
+    queue: 'Wachtrij',
+    mud: 'Modderplas',
+    cart: 'Golfkar',
+    agg: 'Aggregaat',
+    dixi: 'Dixi’s',
+    fence: 'Extra hek',
+    crowd: 'Publiek',
+  };
+  const GOAL_TERRAIN_OPTIONS_BY_DAY = [
+    ['bar', 'queue'],
+    ['mud', 'cart'],
+    ['cart', 'bar'],
+    ['mud', 'queue'],
+    ['cart', 'mud'],
+  ];
+  function createGoalCard() {
+    return {
+      c: {
+        ...TERRAIN_CARD,
+        o: GOAL_TERRAIN_OPTIONS_BY_DAY[L].map((option) => ({ ...GOAL_TERRAIN_OPTIONS[option] })),
+      },
+      t: 0,
+      goal: true,
+    };
+  }
   let meters = {},
     card = null,
     cause = 'voertuig',
-    deck = [],
-    lastCardAt = -1,
     nightLen = 40,
-    made = [];
+    made = [],
+    goalObstacleApplied = false;
   function resetCrew() {
     meters = { sfeer: 50, veilig: 50, schoon: 50, crew: 50 };
     card = null;
     cause = 'voertuig';
-    lastCardAt = -1;
     made = [];
-    deck = [...CARDS].sort(() => Math.random() - 0.5).slice(0, 4);
+    goalObstacleApplied = false;
   }
-  function pathPoint(t) {
-    const P = LV.path,
-      seg = [];
-    let tot = 0;
-    for (let i = 1; i < P.length; i++) {
-      const d = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
-      seg.push(d);
-      tot += d;
+  const MOD_HALF_EXTENTS = {
+    mud: [78, 32],
+    bar: [58, 36],
+    queue: [80, 15],
+    agg: [46, 30],
+    dixi: [40, 32],
+    cart: [46, 26],
+  };
+  function freeSpot(mod, angle = 0) {
+    const [hw, hh] = MOD_HALF_EXTENTS[mod] || [80, 80],
+      halfW = Math.abs(Math.cos(angle)) * hw + Math.abs(Math.sin(angle)) * hh,
+      halfH = Math.abs(Math.sin(angle)) * hw + Math.abs(Math.cos(angle)) * hh,
+      minX = 90 + halfW,
+      maxX = W - 90 - halfW,
+      minY = 230 + halfH,
+      maxY = STAGE.y - 70 - halfH;
+    const separated = (x, y, ox, oy, otherHW, otherHH) =>
+      Math.abs(x - ox) >= halfW + otherHW + 12 || Math.abs(y - oy) >= halfH + otherHH + 12;
+    const isClear = (x, y) =>
+      OBST.every((o) => {
+        const a = o.a || 0,
+          otherHW = Math.abs(Math.cos(a)) * o.hw + Math.abs(Math.sin(a)) * o.hh,
+          otherHH = Math.abs(Math.sin(a)) * o.hw + Math.abs(Math.cos(a)) * o.hh;
+        return separated(x, y, o.x, o.y, otherHW, otherHH);
+      }) &&
+      MUD.every((m) => separated(x, y, m.x, m.y, m.rx, m.ry)) &&
+      fences.every((f) => {
+        const a = f.a || 0,
+          otherHW = Math.abs(Math.cos(a)) * f.hw + Math.abs(Math.sin(a)) * f.hh,
+          otherHH = Math.abs(Math.sin(a)) * f.hw + Math.abs(Math.cos(a)) * f.hh;
+        return separated(x, y, f.x, f.y, otherHW, otherHH);
+      }) &&
+      CPS.every((c) => {
+        const dx = Math.max(Math.abs(c.x - x) - halfW, 0);
+        const dy = Math.max(Math.abs(c.y - y) - halfH, 0);
+        return Math.hypot(dx, dy) > R_CP + 8;
+      });
+
+    for (let k = 0; k < 300; k++) {
+      const x = minX + Math.random() * (maxX - minX);
+      const y = minY + Math.random() * (maxY - minY);
+      if (isClear(x, y)) return [x, y];
     }
-    let r = t * tot;
-    for (let i = 0; i < seg.length; i++) {
-      if (r <= seg[i]) {
-        const k = r / seg[i];
-        return [P[i][0] + (P[i + 1][0] - P[i][0]) * k, P[i][1] + (P[i + 1][1] - P[i][1]) * k];
-      }
-      r -= seg[i];
-    }
-    return P[P.length - 1];
+    for (let y = minY; y <= maxY; y += 24)
+      for (let x = minX; x <= maxX; x += 24) if (isClear(x, y)) return [x, y];
+    throw new Error('Er is geen vrije plek voor een nieuw terreinelement.');
   }
-  function freeSpot() {
-    for (let k = 0; k < 30; k++) {
-      const [px, py] = pathPoint(0.3 + Math.random() * 0.45),
-        x = Math.max(90, Math.min(W - 90, px + (Math.random() - 0.5) * 160)),
-        y = py + (Math.random() - 0.5) * 60;
-      if (
-        OBST.every((o) => Math.hypot(o.x - x, o.y - y) > o.hw + 80) &&
-        CPS.every((c) => Math.hypot(c.x - x, c.y - y) > R_CP + 90) &&
-        MAGS.every((m) => Math.hypot(m.x - x, m.y - y) > m.r * 0.6 + 60) &&
-        y < STAGE.y - 70 &&
-        y > 230
-      )
-        return [x, y];
+  function applyMod(m, forceNewCart = false) {
+    if (!m) return null;
+    const angle = m === 'queue' ? (Math.random() - 0.5) * 0.6 : 0;
+    const [x, y] = freeSpot(m, angle);
+    const addObstacle = (obstacle) => {
+      OBST.push(obstacle);
+      return { kind: 'obstacle', value: obstacle };
+    };
+    if (m === 'mud') {
+      const puddle = { x, y, rx: 78, ry: 32 };
+      MUD.push(puddle);
+      return { kind: 'mud', value: puddle };
     }
-    return pathPoint(0.5);
-  }
-  function applyMod(m) {
-    if (!m) return;
-    const [x, y] = freeSpot();
-    if (m === 'mud') MUD.push({ x, y, rx: 100, ry: 40 });
-    if (m === 'bar') OBST.push({ n: 'Bar 2', x, y, hw: 58, hh: 36, a: 0, col: '#F26B3A' });
+    if (m === 'bar')
+      return addObstacle({ n: 'Bar 2', x, y, hw: 58, hh: 36, a: 0, col: '#F26B3A' });
     if (m === 'queue')
-      OBST.push({ n: 'Rij', x, y, hw: 80, hh: 15, a: (Math.random() - 0.5) * 0.6, col: '#C7517A' });
-    if (m === 'agg') OBST.push({ n: 'Aggregaat', x, y, hw: 46, hh: 30, a: 0, col: '#5F6B7A' });
-    if (m === 'dixi') OBST.push({ n: 'Dixi’s', x, y, hw: 40, hh: 32, a: 0, col: '#3EA06B' });
+      return addObstacle({
+        n: 'Rij',
+        x,
+        y,
+        hw: 80,
+        hh: 15,
+        a: angle,
+        col: '#C7517A',
+      });
+    if (m === 'agg')
+      return addObstacle({ n: 'Aggregaat', x, y, hw: 46, hh: 30, a: 0, col: '#5F6B7A' });
+    if (m === 'dixi')
+      return addObstacle({ n: 'Dixi’s', x, y, hw: 40, hh: 32, a: 0, col: '#3EA06B' });
     if (m === 'fence') MAX_FENCES++;
     if (m === 'crowd') {
       const cw = STAGE.w * 0.4;
-      OBST.push({
+      return addObstacle({
         n: 'Publiek',
         x: STAGE.x + cw / 2 + 6,
         y: STAGE.y - 16,
@@ -497,29 +627,40 @@
       });
     }
     if (m === 'cart') {
-      const c = OBST.find((o) => o.mover);
+      const c = forceNewCart ? null : OBST.find((o) => o.mover);
       if (c) c.mover.v *= 1.4;
       else
-        OBST.push({
+        return addObstacle({
           n: 'Golfkar',
           x,
           y,
           hw: 46,
           hh: 26,
           a: 0,
-          col: '#FFFFFF',
+          col: '#FFD34D',
           mover: { x0: 110, x1: 680, v: 130 },
         });
     }
+    return null;
   }
   function choose(i, late) {
+    const isGoalCard = card.goal === true;
+    if (isGoalCard && goalObstacleApplied) return;
     const o = card.c.o[i];
     for (const [k, v] of Object.entries(o.fx)) meters[k] = Math.max(0, Math.min(100, meters[k] + v));
-    applyMod(o.mod);
+    if (isGoalCard) {
+      const previousTerrainCount = OBST.length + MUD.length;
+      const added = applyMod(o.mod, true);
+      if (!added || OBST.length + MUD.length !== previousTerrainCount + 1)
+        throw new Error('De doelkeuze moet precies één terreinaanpassing toevoegen.');
+      addedTerrain.push(added);
+      goalObstacleApplied = true;
+    } else applyMod(o.mod);
     if (o.cause) cause = o.cause;
     made.push({ t: card.c.t, l: o.l, late });
     pop(W / 2, 330, (late ? 'Te laat! ' : '') + o.note, late ? '#FF8A7A' : C.sun);
     card = null;
+    if (goalReached()) finish();
   }
   function cardHit(x, y) {
     const G = (card && card.geo) || { top: 100, optTop: 160, optH: 102, bottom: 300 };
@@ -615,12 +756,14 @@
     battery = nightLen;
   }
   function say(t, s, dur = 2.6) {
+    if (!goalReached()) return;
     banner = { t, s, until: T + dur };
   }
 
   // ---- People ----
-  const SHIRTS = ['#E0337A', '#19B3A6', '#FFC94A', '#3E8ED0', '#F26B3A', '#8C6BC8', '#FFFFFF'];
-  // One person at a time, quickly after each other (like People Manager): every visitor gets a name and their own feedback
+  // No white or grey surfaces on the field: the camera reads white and grey as blocks (fences, golf cart and side walls are coloured).
+  const SHIRTS = ['#E0337A', '#19B3A6', '#FFC94A', '#3E8ED0', '#F26B3A', '#8C6BC8', '#7BD389'];
+  // Every visitor gets a name and their own feedback.
   const NAMES = [
     'Sam',
     'Noor',
@@ -655,7 +798,9 @@
   ];
   let nameI = 0,
     pops = [];
+  const goalReached = () => !!stats && stats.arrived >= LV.goal;
   function pop(x, y, t, col) {
+    if (!goalReached()) return;
     pops.push({ x: Math.max(80, Math.min(W - 80, x)), y, t, col, at: T });
   }
   function pickGate() {
@@ -892,6 +1037,10 @@
             `✓ ${p.name} komt ${FILL_NAMES[st]} aan`,
             st === 2 ? C.sun : '#7BD389',
           );
+          if (stats.arrived >= LV.goal) {
+            card = createGoalCard();
+            return;
+          }
         }
       } else if (p.y > H + 20) {
         p.st = 'gone';
@@ -1069,58 +1218,44 @@
       stepPeople(dt);
     }
     if (phase === 'day') {
-      const walking = people.find((p) => !p.auto && p.st === 'walk');
-      if (walking) {
-        // stuck: hardly moved for STUCK_S seconds -> disappears and comes in again at the entrance (does not count as lost)
-        if (!walking.anc || Math.hypot(walking.x - walking.anc[0], walking.y - walking.anc[1]) > 80)
-          walking.anc = [walking.x, walking.y, T];
-        else if (T - walking.anc[2] > STUCK_S) {
-          pop(walking.x, walking.y, `${walking.name} zat vast`, C.sun);
-          Object.assign(walking, {
-            x: GATE.x,
-            y: GATE.y + 20,
-            vx: 0,
-            vy: 90,
-            slideT: 0,
-            bounceT: 0,
-            hop: 0,
-            anc: null,
-            born: T,
-          });
-          pop(GATE.x, GATE.y + 70, `${walking.name} komt opnieuw binnen`, '#7BD389');
-        }
-      }
-      if (!people.some((p) => !p.auto && p.st === 'walk')) {
-        // nobody walking: wait a moment, then the next visitor (or the evening)
-        if (stats.sent >= VISITORS) {
-          finish();
-        } // the day is over: straight to the result
-        else {
-          if (!card && stats.sent > 0 && stats.sent % 2 === 1 && lastCardAt !== stats.sent && deck.length) {
-            card = { c: deck.pop(), t: 0 };
-            lastCardAt = stats.sent;
-          }
-          if (card) {
-            card.t += dt;
-            if (card.t >= CARD_S) choose(1, true);
-          } // a decision first, then the next visitor
-          else {
-            spawnT -= dt;
-            if (spawnT <= 0 && phaseT > 1) {
-              spawn(false);
-              stats.sent++;
-              spawnT = NEXT_PAUSE;
-            }
+      if (!goalReached()) {
+        const walking = people.find((p) => !p.auto && p.st === 'walk');
+        if (walking) {
+          // stuck: hardly moved for STUCK_S seconds -> disappears and comes in again at the entrance (does not count as lost)
+          if (!walking.anc || Math.hypot(walking.x - walking.anc[0], walking.y - walking.anc[1]) > 80)
+            walking.anc = [walking.x, walking.y, T];
+          else if (T - walking.anc[2] > STUCK_S) {
+            pop(walking.x, walking.y, `${walking.name} zat vast`, C.sun);
+            Object.assign(walking, {
+              x: GATE.x,
+              y: GATE.y + 20,
+              vx: 0,
+              vy: 90,
+              slideT: 0,
+              bounceT: 0,
+              hop: 0,
+              anc: null,
+              born: T,
+            });
+            pop(GATE.x, GATE.y + 70, `${walking.name} komt opnieuw binnen`, '#7BD389');
           }
         }
+        spawnT -= dt;
+        if (spawnT <= 0 && phaseT > 1) {
+          spawn(false);
+          spawnT = NEXT_PAUSE;
+        }
+        stepPeople(dt);
+      } else if (card) {
+        card.t += dt;
+        if (card.t >= CARD_S) choose(1, true);
       }
-      stepPeople(dt);
     }
     if (phase === 'dusk') {
       stepPeople(dt * 0.5);
-      if (phaseT > 2.4 && !banner.stroom) {
+      if (phaseT > 2.4 && !outageBannerShown) {
         say('Stroomstoring!', 'Pak de zaklamp en zoek uit wat er misging', 3.2);
-        banner.stroom = 1;
+        outageBannerShown = true;
       }
       if (phaseT > 4.2) {
         for (const p of people) if (p.st === 'walk') p.st = 'frozen';
@@ -1172,15 +1307,25 @@
     }
   }
   const meterAvg = () => Math.round((meters.sfeer + meters.veilig + meters.schoon + meters.crew) / 4);
+  function scoreRating(score) {
+    const ratio = score / (LV.goal * FILL_PTS[2] + 50);
+    if (ratio >= 0.9) return 'Uitstekend';
+    if (ratio >= 0.75) return 'Goed';
+    if (ratio >= 0.6) return 'Keurig';
+    if (ratio >= 0.4) return 'Matig';
+    return 'Slecht';
+  }
   let lastResult = null;
   try {
     lastResult = JSON.parse(localStorage.getItem('fc_last') || 'null');
   } catch (e) {}
   function finish() {
+    pops = [];
     stats.score = stats.pts + Math.round(meterAvg() / 2);
     lastResult = {
       day: LV.name,
       score: stats.score,
+      rating: scoreRating(stats.score),
       arrived: stats.arrived,
       goal: LV.goal,
       lost: stats.lost,
@@ -1282,14 +1427,7 @@
     };
     g.lineCap = 'round';
     g.lineJoin = 'round';
-    g.strokeStyle = C.pathEdge;
-    g.lineWidth = 96;
-    smooth(LV.path);
-    g.stroke();
-    g.strokeStyle = C.path;
-    g.lineWidth = 80;
-    smooth(LV.path);
-    g.stroke();
+    // No sand path on the field: the light path confused the camera (it looks like a block).
     for (const m of MUD) {
       g.fillStyle = '#7A5A3A';
       g.beginPath();
@@ -1346,9 +1484,9 @@
       g.restore();
     }
     for (const w of SIDE_WALLS) {
-      g.fillStyle = '#5A6170';
+      g.fillStyle = '#4B3B78';
       g.fillRect(w.x - w.hw, 80, w.hw * 2, H - 80);
-      g.fillStyle = '#7C8494';
+      g.fillStyle = '#6A55A6';
       for (let y = 96; y < H; y += 44) g.fillRect(w.x - w.hw, y, w.hw * 2, 6);
     }
     // night spots, drawn small; at night only visible in the light
@@ -1587,14 +1725,16 @@
   function drawCard() {
     if (!card || phase !== 'day') return;
     const c = card.c,
-      w = W / 2 - 74,
-      top = 100;
+      w = W / 2 - 74;
     const th = 26 * UI * 1.25,
       ols = c.o.map((o) => lines(o.l, w - 24, 20, 800)),
       llh = 20 * UI * 1.2,
-      tagh = 17 * UI * 1.3;
-    const optTop = top + 14 * UI + th + 8 * UI,
-      optH = 12 * UI + Math.max(...ols.map((l) => l.length)) * llh + 6 * UI + tagh + 12 * UI,
+      tagLineH = 16 * UI * 1.2,
+      tagh = tagLineH * 2;
+    const optH =
+        12 * UI + Math.max(...ols.map((l) => l.length)) * llh + 6 * UI + tagh + 12 * UI,
+      top = H - (14 * UI + th + 8 * UI + optH + 12 * UI + 10 + 14 * UI) - 24,
+      optTop = top + 14 * UI + th + 8 * UI,
       barY = optTop + optH + 12 * UI,
       bottom = barY + 10 + 14 * UI;
     card.geo = { top, optTop, optH, bottom };
@@ -1613,11 +1753,26 @@
       ols[i].forEach((l, j) =>
         text(l, x + w / 2, optTop + 12 * UI + llh * (j + 0.5), 20, '#fff', 800, 'center', w - 16),
       );
-      const tags =
-        Object.entries(o.fx)
-          .map(([k, v]) => `${METERS.find((m) => m[0] === k)[1]}${v > 0 ? '+' : ''}${v}`)
-          .join('  ') + (o.mod ? '  🗺️' : '');
-      text(tags, x + w / 2, optTop + optH - 12 * UI - tagh / 2, 17, '#fff', 700, 'center', w - 16);
+      const meterTags = Object.entries(o.fx).map(([k, v]) => {
+        const meter = METERS.find((m) => m[0] === k);
+        return `${meter[1]} ${meter[2]} ${v > 0 ? '+' : ''}${v}`;
+      });
+      const tags = [
+        meterTags.join(' · '),
+        o.mod ? `🗺️ Terrein: ${MOD_LABELS[o.mod] || 'Aanpassing'}` : '',
+      ].filter(Boolean);
+      tags.forEach((tag, j) =>
+        text(
+          tag,
+          x + w / 2,
+          optTop + optH - 12 * UI - tagh + tagLineH * (j + 0.5),
+          14,
+          '#fff',
+          700,
+          'center',
+          w - 16,
+        ),
+      );
     });
     const left = 1 - card.t / CARD_S;
     rr(66, barY, W - 132, 10, 5);
@@ -1636,8 +1791,8 @@
       text(
         phase === 'day'
           ? UI > 1.2
-            ? `☀ ${LV.name} ${Math.max(1, stats.sent)}/${VISITORS}`
-            : `☀ ${LV.name}  bezoeker ${Math.max(1, stats.sent)}/${VISITORS}`
+            ? `☀ ${LV.name} ${stats.arrived}/${LV.goal}`
+            : `☀ ${LV.name}  podium ${stats.arrived}/${LV.goal}`
           : `☀ ${LV.name} voorbij`,
         36,
         37,
@@ -1686,7 +1841,7 @@
       g.fill();
       text(
         !TOUCH_FENCES
-          ? 'Leg papieren blokken neer: dat zijn je hekken'
+          ? 'Leg blokken neer: dat zijn je hekken'
           : TOUCH
             ? 'Tik: hek · sleep: verplaatsen · ⟳: draaien · ✕: weg'
             : 'Klik: hek · sleep: verplaatsen · ⟳/scroll: draaien · ✕: weg',
@@ -1788,7 +1943,7 @@
     if (!banner || T > banner.until) return;
     const k = Math.min(1, (banner.until - T) / 0.3, (T - (banner.until - 2.6)) / 0.25 + 1);
     g.globalAlpha = Math.max(0, Math.min(1, k));
-    const y = 240;
+    const y = H - 90;
     const pad = 16 * UI,
       th = 30 * UI * 1.2,
       sl = banner.s ? lines(banner.s, W - 200, 19, 500) : [],
@@ -1836,6 +1991,7 @@
     g.fill();
     text(`${LV.name} voorbij`, W / 2, y + 60, 46, C.ink, 800, 'center', w - 60);
     text(`${stats.score} punten`, W / 2, y + 120, 34, C.stageHi, 800);
+    text(`Beoordeling: ${scoreRating(stats.score)}`, W / 2, y + 158, 22, C.ink, 700);
     const rows = [
       [`Bezoekers op het podium`, `${stats.arrived} van ${LV.goal}`],
       [`Vol · halfvol · leeg`, `${stats.fill[2]} · ${stats.fill[1]} · ${stats.fill[0]}`],
@@ -1897,7 +2053,7 @@
     if (phase !== 'attract' && phase !== 'result') drawHud();
     drawCard();
     if (phase === 'result') drawResult();
-    for (const q of pops) {
+    for (const q of goalReached() ? pops : []) {
       const a = T - q.at;
       if (a > 1.8) continue;
       g.globalAlpha = Math.min(1, (1.8 - a) / 0.4);
@@ -1928,22 +2084,25 @@
     String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   function uitlegHTML() {
     return `<h2>Zo werkt het</h2>
-  <ol><li>Bezoekers komen één voor één binnen bij de ingang. Leid ze naar het <b>hoofdpodium</b>.</li>
+  <ol><li>Bezoekers komen om de 2 seconden binnen bij de ingang. Leid ze naar het <b>hoofdpodium</b>.</li>
   <li>Leid ze onderweg langs de drie <b>checkpoints</b>. Elk checkpoint vult een bezoeker verder: leeg (grijs) → halfvol → vol (goud). Een volle bezoeker op het podium levert 20 punten op, een halfvolle 5 en een lege 1.</li>
   <li>Pas op voor <b>magneten</b> 🧲: ze trekken bezoekers naar zich toe. Komt iemand te dichtbij, dan wordt hij gegrepen en telt hij als verdwaald.</li>
-  <li>Leg <b>papieren blokken</b> neer als hekken: bezoekers botsen ertegen en ketsen af. Wie 10 seconden vastzit, komt opnieuw binnen.</li>
-  <li>Na elke tweede bezoeker verschijnt een <b>melding</b>. Kies binnen 9 seconden. Je keuze verandert de meters en vaak ook het terrein.</li>
-  <li>Een dag heeft 10 bezoekers. Haal het doel om door te gaan: vrijdag 4, zaterdag 4, zondag 6 bezoekers op het podium.</li></ol>
+  <li>${TOUCH_FENCES ? 'Tik op het veld voor een <b>hek</b>' : 'Leg <b>blokken</b> (wit papier of de grijze staaf) neer als hekken'}: bezoekers botsen ertegen en ketsen af. Wie 10 seconden vastzit, komt opnieuw binnen.</li>
+  <li>Zodra het podiumdoel is gehaald, verschijnt onderaan een <b>keuzemelding</b>. Kies binnen 9 seconden; je keuze voegt één obstakel toe, zoals een bar, rij, modderplas of golfkar.</li>
+  <li>Als het podiumdoel is gehaald, verschijnt onderaan <b>Doel bereikt!</b> en wordt de uitslag getoond.</li>
+  <li>Bezoekers blijven komen tot het doel is gehaald: vrijdag en zaterdag 4, zondag 6, maandag 7 en dinsdag 8 bezoekers op het podium.</li></ol>
   <h3>Bediening</h3>
-  <ul><li><b>Papieren blokken:</b> leg ze op het scherm, dat zijn je hekken. Verschuif of draai ze met de hand; haal ze weg om een hek weg te halen.</li>
-  <li><b>Tikken:</b> alleen om bij een melding te kiezen en om het spel te starten.</li></ul>
+  ${TOUCH_FENCES ? `<ul><li><b>Hekken:</b> tik op het veld voor een hek, sleep om te verplaatsen, ⟳ om te draaien en ✕ om het hek weg te halen. Je hebt er per dag maar een paar.</li>
+  <li><b>Meldingen:</b> tik op je keuze voordat de tijdbalk leeg is.</li></ul>` : `<ul><li><b>Blokken:</b> leg wit papier of de grijze staaf op het scherm, dat zijn je hekken. Verschuif of draai ze met de hand; haal ze weg om een hek weg te halen.</li>
+  <li><b>Tikken:</b> alleen om bij een melding te kiezen en om het spel te starten.</li></ul>`}
   <h3>De vier meters</h3>
   <p>Onder de bovenbalk staan vier balken. Ze beginnen elke dag halfvol (50%). Probeer ze zo vol mogelijk te houden: hoe voller, hoe meer punten je aan het eind van de dag krijgt.</p>
   <ul><li><b>🎉 Sfeer:</b> hebben de bezoekers het naar hun zin? Stijgt door extra service, zoals een extra bar of extra lampen bij de lichtshow. Daalt als je een rij laat staan, een foodtruck sluit of iets kapot laat.</li>
   <li><b>🦺 Veiligheid:</b> is het festival veilig? Stijgt als je beveiliging inzet bij drukte voor het podium. Daalt als je de drukte laat gaan.</li>
   <li><b>🧹 Netheid:</b> is het terrein schoon? Stijgt door rijplaten bij regen of extra dixi’s. Daalt als je een regenbui negeert of toiletten op slot zet.</li>
   <li><b>⚡ Crew:</b> hoeveel energie heeft je crew nog? Bijna elke oplossing kost crew, zoals extra beveiliging of een extra bar. Een golfkar voor de bevoorrading spaart je crew juist; alles laten sjouwen put ze uit.</li></ul>
-  <p>Bij elke keuze zie je vooraf wat hij met de meters doet, bijvoorbeeld 🎉+6 ⚡−6. Een 🗺️ betekent dat de keuze ook het terrein verandert. De kleur van een balk laat zien hoe het ervoor staat: groen is goed, geel is matig en rood (onder 25%) betekent dat je moet ingrijpen.</p>
+  <p>Bij elke keuze zie je per meter het icoon, de naam en de verandering, bijvoorbeeld 🎉 Sfeer +6. De tweede regel benoemt de terreinaanpassing, zoals 🗺️ Terrein: Modderplas. De kleur van een balk laat zien hoe het ervoor staat: groen is goed, geel is matig en rood (onder 25%) betekent dat je moet ingrijpen.</p>
+  <p>Het witte dageindverslag beoordeelt je score als uitstekend, goed, keurig, matig of slecht.</p>
   <p>Het lastige is dat je niet alles tegelijk vol houdt. Een keuze die de sfeer verhoogt, kost vaak crew, en wie niets doet, spaart de crew maar laat een andere balk zakken. Kies dus per melding wat op dat moment het belangrijkst is.</p>
   <button class="go" data-go="spelen">Spelen</button>`;
   }
@@ -1954,6 +2113,7 @@
     const bar = (k, ic, n) =>
       `<div class="row"><span>${ic} ${n}</span><b>${r.meters[k]}%</b></div><div class="bar"><i style="width:${r.meters[k]}%"></i></div>`;
     return `<h2>${esc(r.day)}</h2><div class="big">${r.score} punten</div>
+  <div class="row"><span>Beoordeling</span><b>${esc(r.rating || '—')}</b></div>
   <div class="row"><span>Bezoekers op het podium</span><b>${r.arrived} van ${r.goal}</b></div>
   ${r.fill ? `<div class="row"><span>Vol · halfvol · leeg</span><b>${r.fill[2]} · ${r.fill[1]} · ${r.fill[0]}</b></div>` : ''}
   <div class="row"><span>Verdwaald</span><b>${r.lost}${r.mag ? ` (${r.mag} door een magneet)` : ''}</b></div>

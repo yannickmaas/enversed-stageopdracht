@@ -86,7 +86,7 @@ window.CAM = (() => {
   // ---- White blocks: walls ----
   // A wall does not choose a direction. A person who walks into it is stopped and walks along its edge;
   // past the corner the person continues in the direction they had before (from the entrance: downwards).
-  const WALL = { pad: 6, name: 'wit blok' }; // pad: half the width of a person (canvas units)
+  const WALL = { pad: 6, name: 'blok' }; // pad: half the width of a person (canvas units)
   const walls = new Map(); // bridge id -> {x, y, hw, hh, ar (radians), cs, sn, seen, held}
   let wallsVer = 0; // goes up whenever a wall appears, moves or disappears (the flow field is rebuilt then)
   const angDiff = (a, b) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
@@ -120,7 +120,7 @@ window.CAM = (() => {
           ...new Set(
             [...chips.values()]
               .map((c) => CHIPS[c.kind].name)
-              .concat(walls.size ? [walls.size > 1 ? 'witte blokken' : 'wit blok'] : []),
+              .concat(walls.size ? [walls.size > 1 ? 'blokken' : 'blok'] : []),
           ),
         ].join(' + ') +
         ' in beeld' +

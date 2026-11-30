@@ -49,9 +49,28 @@ SOLIDITY_MIN = 0.70
 BLOCK_ASPECT_MAX = 8.0     # long side / short side
 BLOCK_RECT_MIN = 0.75      # area / area of the rotated bounding rectangle (it must be rectangular)
 BLOCK_CONTRAST_MIN = 40    # a block must be this much brighter (V, 0..255) than the screen right around it
-BLOCK_CLIPPED_MAX = 0.30   # more overexposed pixels than this: a reflection of a lamp/window, not paper
+BLOCK_HUE_CONTRAST_MIN = 12  # hue difference for a tinted block under coloured light
+HALO_CLIPPED_MAX = 0.06    # an overexposed glow around a candidate indicates a lamp/window reflection
 CLIP_LEVEL = 245           # a pixel counts as overexposed from this value (some webcams top out below 255)
-REFERENCE_DIFF_MIN = 35    # with a reference image (key B): a block must differ this much from the empty field
+REFERENCE_DIFF_MIN = 35    # minimum brightness difference; color changes can also distinguish a block
+REFERENCE_SAT_DIFF_MIN = 30  # a white block may have the same brightness as the field but less saturation
+REFERENCE_HUE_DIFF_MIN = 12  # allow a differently tinted block when its brightness is unchanged
+# Grey blocks (a long light-grey strip, e.g. aluminium or grey plastic): also a wall in the game.
+# Grey is not brighter than a light screen, so besides the white check above a block may also stand
+# out by being clearly less colourful (lower saturation) than the screen right around it.
+GREY_V_MIN = 110            # minimum brightness (V) of a grey block
+GREY_S_MAX = 60             # maximum saturation (S) of a grey block: grey has (almost) no colour
+GREY_SAT_CONTRAST_MIN = 45  # the screen around a grey block must be this much more saturated
+# The grey strip as the webcam really sees it: with manual exposure and the screen light it turns
+# salmon/orange (measured: H 2-9, S 110-140, V ~170). Without a reference, keep the saturation
+# range narrow to avoid matching orange game graphics. With an empty-field reference, vivid strips
+# can also be tested; the reference check rejects unchanged game graphics.
+STRIP_H_MAX = 15            # hue up to this (and from 180 - STRIP_H_MAX upwards: red wraps around)
+STRIP_REF_H_MAX = 25         # brightness adjustment can shift vivid orange past the normal hue limit
+STRIP_S_MIN = 60
+STRIP_S_MAX = 175
+STRIP_REF_S_MIN = STRIP_S_MAX + 1
+STRIP_V_MIN = 120
 REFERENCE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camera_reference.png")
 
 # Contours touching the edge of the camera frame are ignored.
@@ -69,7 +88,10 @@ BORDER_MARGIN = 4         # pixels
 PROFILES = [
     {
         "color": "white",
-        "ranges": [((0, 0, BRIGHTNESS_MIN), (180, SATURATION_MAX, 255))],
+        "ranges": [((0, 0, BRIGHTNESS_MIN), (180, SATURATION_MAX, 255)),  # white blocks
+                   ((0, 0, GREY_V_MIN), (180, GREY_S_MAX, 255)),          # grey blocks
+                   ((0, STRIP_S_MIN, STRIP_V_MIN), (STRIP_H_MAX, STRIP_S_MAX, 255)),          # grey strip as seen by the webcam
+                   ((180 - STRIP_H_MAX, STRIP_S_MIN, STRIP_V_MIN), (180, STRIP_S_MAX, 255))],
         "max_objects": 12,  # white blocks (walls) that may be active at the same time (largest first)
     },
     # {"color": "red",    "ranges": [((0, 120, 70), (10, 255, 255)),
@@ -327,9 +349,16 @@ KERNEL_OPEN = np.ones((3, 3), np.uint8)
 KERNEL_CLOSE = np.ones((5, 5), np.uint8)
 
 
-def profile_mask(hsv, profile):
+def profile_mask(hsv, profile, include_vivid_strip=False):
     mask = None
-    for lower, upper in profile["ranges"]:
+    ranges = profile["ranges"]
+    if include_vivid_strip and profile["color"] == "white":
+        ranges = [
+            *ranges,
+            ((0, STRIP_REF_S_MIN, STRIP_V_MIN), (STRIP_REF_H_MAX, 255, 255)),
+            ((180 - STRIP_H_MAX, STRIP_REF_S_MIN, STRIP_V_MIN), (180, 255, 255)),
+        ]
+    for lower, upper in ranges:
         m = cv2.inRange(hsv, np.array(lower, np.uint8), np.array(upper, np.uint8))
         mask = m if mask is None else cv2.bitwise_or(mask, m)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, KERNEL_OPEN)
@@ -465,35 +494,69 @@ def _block_context_check(contour, box, ctx):
     if not ins.any():
         return "leeg"
     v = ctx["v"][y0:y1, x0:x1]
+    s = ctx["s"][y0:y1, x0:x1]
     if ring.any():
         contrast = float(np.median(v[ins])) - float(np.median(v[ring]))
+        s_in = float(np.median(s[ins]))
+        s_contrast = float(np.median(s[ring])) - s_in
+        h = ctx["h"][y0:y1, x0:x1]
+        hue_contrast = 0.0
+        if s_in >= 40 and float(np.median(s[ring])) >= 40:
+            h_in, h_ring = float(np.median(h[ins])), float(np.median(h[ring]))
+            hue_contrast = min(abs(h_in - h_ring), 180 - abs(h_in - h_ring))
         if contrast < BLOCK_CONTRAST_MIN:
-            return f"niet lichter dan omgeving ({contrast:.0f})"
-    clipped = float(np.mean(ctx["clipped"][y0:y1, x0:x1][ins]))
-    if clipped > BLOCK_CLIPPED_MAX:
-        return f"reflectie ({clipped:.0%} overbelicht)"
+            # not brighter: a grey block may still stand out by having (almost) no colour on a colourful screen
+            grey_contrast = s_in <= GREY_S_MAX and s_contrast >= GREY_SAT_CONTRAST_MIN
+            if not grey_contrast and hue_contrast < BLOCK_HUE_CONTRAST_MIN:
+                return f"geen duidelijk contrast (V {contrast:.0f}, S {s_contrast:.0f}, H {hue_contrast:.0f})"
+    if ring.any():
+        halo = float(np.mean(ctx["clipped"][y0:y1, x0:x1][ring]))
+        if halo > HALO_CLIPPED_MAX:
+            return f"gloed van een reflectie ({halo:.0%} overbelicht eromheen)"
     ref = ctx.get("ref")
     if ref is not None:
-        diff = float(np.mean(np.abs(ctx["v_sensor"][y0:y1, x0:x1][ins].astype(np.int16) - ref[y0:y1, x0:x1][ins].astype(np.int16))))
-        if diff < REFERENCE_DIFF_MIN:
+        ref_v = ref["v"]
+        diff = float(np.mean(np.abs(ctx["v_sensor"][y0:y1, x0:x1][ins].astype(np.int16) - ref_v[y0:y1, x0:x1][ins].astype(np.int16))))
+        color_changed = False
+        ref_s = ref.get("s")
+        if ref_s is not None:
+            sensor_s = ctx["s_sensor"][y0:y1, x0:x1][ins].astype(np.int16)
+            ref_s_in = ref_s[y0:y1, x0:x1][ins].astype(np.int16)
+            color_changed = float(np.mean(np.abs(sensor_s - ref_s_in))) >= REFERENCE_SAT_DIFF_MIN
+            ref_h = ref.get("h")
+            if not color_changed and ref_h is not None:
+                sensor_h = ctx["h_sensor"][y0:y1, x0:x1][ins].astype(np.int16)
+                ref_h_in = ref_h[y0:y1, x0:x1][ins].astype(np.int16)
+                colored = (sensor_s >= 40) & (ref_s_in >= 40)
+                if colored.any():
+                    hue_diff = np.abs(sensor_h[colored] - ref_h_in[colored])
+                    hue_diff = np.minimum(hue_diff, 180 - hue_diff)
+                    color_changed = float(np.mean(hue_diff)) >= REFERENCE_HUE_DIFF_MIN
+        local_white_contrast = (
+            ring.any() and s_in <= GREY_S_MAX and s_contrast >= GREY_SAT_CONTRAST_MIN
+        )
+        if diff < REFERENCE_DIFF_MIN and not color_changed and not local_white_contrast:
             return f"hoort bij het lege speelveld ({diff:.0f})"
     return None
 
 
 def detect_objects(frame, rejected=None, sensor=None, reference=None):
     """Returns (objects, combined mask), largest first per profile. `sensor` (the unprocessed
-    camera image) and `reference` (V channel of the empty field) make the white-block checks
+    camera image) and `reference` (HSV image of the empty field) make the white-block checks
     stricter: contrast with the surroundings, no reflections, not part of the empty field."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     context = None
     if sensor is not None:
-        context = {"v": hsv[..., 2], "clipped": sensor.max(axis=2) >= CLIP_LEVEL,
-                   "v_sensor": cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)[..., 2],
-                   "ref": reference if reference is not None and reference.shape == sensor.shape[:2] else None}
+        sensor_hsv = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)
+        reference_ok = reference is not None and reference["v"].shape == sensor.shape[:2]
+        context = {"h": hsv[..., 0], "v": hsv[..., 2], "s": hsv[..., 1], "clipped": sensor.max(axis=2) >= CLIP_LEVEL,
+                   "h_sensor": sensor_hsv[..., 0], "s_sensor": sensor_hsv[..., 1],
+                   "v_sensor": sensor_hsv[..., 2],
+                   "ref": reference if reference_ok else None}
     combined = None
     objects = []
     for profile in PROFILES:
-        mask = profile_mask(hsv, profile)
+        mask = profile_mask(hsv, profile, include_vivid_strip=context is not None and context["ref"] is not None)
         combined = mask if combined is None else cv2.bitwise_or(combined, mask)
         found = sorted(find_candidates(mask, rejected, context), key=lambda c: c["area"], reverse=True)
         for c in found[: profile.get("max_objects", 1)]:
@@ -1400,15 +1463,25 @@ def load_reference():
         print("Geen referentiebeeld. Haal alle blokken weg en druk B in het cameravenster: reflecties en\n"
               "  vaste speelelementen tellen daarna niet meer als blok.")
         return None
-    ref = cv2.imread(REFERENCE_FILE, cv2.IMREAD_GRAYSCALE)
+    image = cv2.imread(REFERENCE_FILE, cv2.IMREAD_UNCHANGED)
+    if image is None:
+        print(f"Referentiebeeld laden mislukt ({os.path.basename(REFERENCE_FILE)}).")
+        return None
+    if image.ndim == 2:
+        ref = {"h": None, "s": None, "v": image}
+        print("Grijswaardenreferentie geladen. Druk B met het lege speelveld om ook kleur vast te leggen.")
+    else:
+        hsv = cv2.cvtColor(image[:, :, :3], cv2.COLOR_BGR2HSV)
+        ref = {"h": hsv[..., 0], "s": hsv[..., 1], "v": hsv[..., 2]}
     print(f"Referentiebeeld van het lege speelveld geladen ({os.path.basename(REFERENCE_FILE)}).")
     return ref
 
 
 def save_reference(sensor):
-    ref = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)[..., 2]
-    ok = cv2.imwrite(REFERENCE_FILE, ref)
-    print("Referentiebeeld vastgelegd: alles wat nu in beeld is, telt niet als blok." if ok
+    hsv = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)
+    ref = {"h": hsv[..., 0], "s": hsv[..., 1], "v": hsv[..., 2]}
+    ok = cv2.imwrite(REFERENCE_FILE, sensor)
+    print("Kleurreferentie vastgelegd: alles wat nu in beeld is, telt niet als blok." if ok
           else "Referentiebeeld opslaan mislukt.")
     return ref
 
