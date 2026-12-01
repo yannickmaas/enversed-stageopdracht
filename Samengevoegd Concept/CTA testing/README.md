@@ -1,0 +1,83 @@
+# Festivalcrew – samengevoegd concept
+
+Prototype van het samengevoegde concept voor Enversed Studios: People Manager en Festivalcrew op één festivalterrein.
+Spelers leiden festivalbezoekers één voor één met hekken naar het hoofdpodium, langs drie checkpoints en om magneten heen,
+en kiezen tussendoor als crew bij meldingen die de meters en het terrein veranderen.
+
+## Mappenstructuur
+
+```
+samengevoegd-concept/
+├── index.html          Pagina: tabbladen (Spelen, Uitleg, Resultaat), speelveld en camerastatus
+├── css/
+│   └── style.css       Opmaak van de pagina en de mobiele weergave
+├── js/
+│   ├── camera.js       Koppeling met camera_bridge.py: blokherkenning en kalibratie (uit People Manager)
+│   └── game.js         De game: dagen, bezoekers, hekken, checkpoints, magneten, meldingen en meters
+└── bridge/
+    └── camera_bridge.py  Python-script dat de webcam uitleest en papieren blokken doorgeeft aan de game
+```
+
+`js/camera.js` moet vóór `js/game.js` geladen worden; `index.html` doet dat al.
+
+## Bediening
+
+Hekken zijn altijd de papieren blokken die de camera ziet. Touch werkt alleen voor de meldingen
+(en om het spel te starten of verder te gaan); tikken op het speelveld doet niets.
+
+**Testen zonder camera:** open `index.html?hekken=touch`. Dan plaats je hekken met touch of muis:
+tik voor een hek, sleep om te verplaatsen, ⟳ om te draaien en ✕ om weg te halen.
+
+## Spelen met camera en papieren blokken
+
+1. Installeer eenmalig de Python-pakketten: `pip install opencv-python numpy websockets`
+2. Start de bridge op de pc met de webcam: `python bridge/camera_bridge.py`
+3. Open `index.html` **lokaal** in Google Chrome op dezelfde pc.
+4. Druk op **K** om te kalibreren. Esc stopt de kalibratie.
+5. Zit de blauwe rand na het kalibreren nog net naast of om het papier, stel dan fijn af:
+   **pijltjes** verschuiven alles 1 eenheid (met Shift 5), **N** en **M** maken de blokken 1% kleiner of groter,
+   **0** zet de fijnafstelling terug. De instelling blijft bewaard; een nieuwe kalibratie (K) begint weer bij nul.
+
+Draait de bridge op een andere pc, open dan `index.html?bridge=ws://<ip-adres>:8765`.
+
+## Blokken
+
+De camera herkent twee soorten blokken als hek:
+
+- **Wit papier:** lichter dan het scherm eromheen.
+- **De grijze staaf:** grijs heeft (bijna) geen kleur, dus hij valt op tegen het kleurrijke speelveld, ook als hij niet lichter is.
+
+De instellingen staan bovenaan `bridge/camera_bridge.py` (`GREY_V_MIN`, `GREY_S_MAX`, `GREY_SAT_CONTRAST_MIN`).
+Op het speelveld zelf staat daarom niets wits of grijs: vaste hekken zijn bruin, de golfkar is geel en de zijmuren zijn paars.
+
+## Versies met een call-to-action (veldtest)
+
+Open `versies.html` voor een overzicht. Elke versie is `index.html?cta=` met een letter:
+
+| Versie | Call-to-action |
+| ------ | -------------- |
+| A | Geen (controle) |
+| B | Boodschap op het eindscherm |
+| C | QR-code naar Enversed Studios |
+| D | Boodschap verweven in het spel (startmelding, de melding, eindscherm) |
+| E | Crewprofiel + QR-code als souvenir |
+
+`?cta=wissel` geeft elke nieuwe speler de volgende versie. Elke gespeelde dag wordt in de browser gelogd; druk op **L** om de log als CSV te downloaden. Zet bij `CTA_URL` in `js/game.js` het adres van de Enversed Studios-pagina; de QR-links krijgen per versie een eigen `utm_campaign`. De QR-codes worden getekend met `js/vendor/qrcode.js` (qrcode-generator, MIT-licentie), dus zonder internet.
+
+## Instellingen
+
+De belangrijkste waarden staan bovenaan in `js/game.js`:
+
+| Waarde        | Betekenis                                                        |
+| ------------- | ---------------------------------------------------------------- |
+| `VISITORS`    | Aantal bezoekers per festivaldag                                 |
+| `NEXT_PAUSE`  | Seconden tussen twee bezoekers                                   |
+| `STUCK_S`     | Na hoeveel seconden een vastgelopen bezoeker opnieuw binnenkomt  |
+| `LEVELS`      | Per dag: obstakels, checkpoints, magneten, aantal hekken en doel |
+| `MAGNET`      | Trekkracht en grijpafstand van de magneten                       |
+| `CARD_S`      | Seconden om bij een melding te kiezen                            |
+
+## Testen
+
+- Het resultaat van de laatste dag wordt in de browser bewaard (tabblad Resultaat).
+- De game werkt op telefoon en desktop; op een telefoon wordt de tekst groter en vult het speelveld de breedte.

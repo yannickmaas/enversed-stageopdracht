@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Festivalcrew – versies voor de veldtest</title>
+    <style>
+      body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; background: #f4f0fa; color: #2b1e4a; }
+      main { max-width: 760px; margin: 0 auto; padding: 40px 22px 60px; }
+      h1 { margin: 0 0 6px; font-size: 32px; }
+      p.lead { margin: 0 0 26px; color: #6b5e86; font-size: 17px; line-height: 1.5; }
+      a.v { display: flex; gap: 16px; align-items: center; text-decoration: none; color: inherit; background: #fff; border: 1px solid #e3dcef; border-radius: 16px; padding: 16px 18px; margin-bottom: 10px; }
+      a.v:hover { border-color: #e0337a; }
+      a.v b { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: #2b1e4a; color: #ffc94a; font-size: 22px; flex: none; }
+      a.v span { display: block; font-weight: 700; }
+      a.v small { color: #6b5e86; font-size: 14px; }
+      a.wissel b { background: #e0337a; color: #fff; }
+      h2 { margin: 34px 0 10px; font-size: 21px; }
+      ol, ul { padding-left: 20px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Festivalcrew – versies voor de veldtest</h1>
+      <p class="lead">Vijf versies met een andere call-to-action. Open een versie op de installatie-pc (met camera_bridge.py) en vergelijk welke Enversed Studios het meest memorabel maakt.</p>
+
+      <a class="v" href="index.html?cta=A"><b>A</b><div><span>Geen call-to-action</span><small>Controle: het spel zonder enige verwijzing naar Enversed Studios.</small></div></a>
+      <a class="v" href="index.html?cta=B"><b>B</b><div><span>Boodschap op het eindscherm</span><small>Na de dag: “Dit was meer dan een spel” en wat Studios voor organisaties maakt.</small></div></a>
+      <a class="v" href="index.html?cta=C"><b>C</b><div><span>QR-code naar Enversed Studios</span><small>Na de dag: een QR-code met de vraag of je wilt zien hoe organisaties met games trainen.</small></div></a>
+      <a class="v" href="index.html?cta=D"><b>D</b><div><span>Boodschap verweven in het spel</span><small>Het spel heet een crew-training van Enversed Studios; de melding en het eindscherm noemen wat teams bij Studios oefenen.</small></div></a>
+      <a class="v" href="index.html?cta=E"><b>E</b><div><span>Crewprofiel + QR-code als souvenir</span><small>Na de dag: jouw crewprofiel (bijv. De Sfeermaker) en een QR-code om het mee te nemen.</small></div></a>
+      <a class="v wissel" href="index.html?cta=wissel"><b>↻</b><div><span>Wisselen per speler</span><small>Elke nieuwe speler krijgt de volgende versie (A → E), zodat alle versies even vaak gespeeld worden.</small></div></a>
+
+      <h2>Zo meet je wat het meest memorabel is</h2>
+      <ol>
+        <li><b>Spontane herinnering:</b> vraag spelers bij het weggaan (minimaal 10 minuten na het spelen): “Weet je nog welk bedrijf achter het spel aan de bar zat?” Noteer de versie en of ze “Enversed Studios” noemen.</li>
+        <li><b>Begrip:</b> “Wat denk je dat dat bedrijf doet?” Noteer of ze trainingen, serious games of iets voor organisaties noemen.</li>
+        <li><b>Interesse:</b> tel per versie hoe vaak de QR-code is gescand. Elke link heeft een eigen kenmerk (<code>utm_campaign=cta-c</code>, <code>cta-e</code>), zodat Enversed dit in de website-statistieken kan zien.</li>
+        <li><b>Speelgedrag:</b> druk op <b>L</b> in het spel om de log als CSV te downloaden: per gespeelde dag de versie, score, keuzes en het crewprofiel.</li>
+      </ol>
+      <h2>Voorbereiding</h2>
+      <ul>
+        <li>Zet in <code>js/game.js</code> bij <code>CTA_URL</code> het adres van de Enversed Studios-pagina.</li>
+        <li>Test elke versie minstens 10 keer, het liefst met <b>Wisselen per speler</b>, zodat tijdstip en drukte gelijk verdeeld zijn.</li>
+        <li>Versie A is de controle: alleen door te vergelijken met A zie je wat een call-to-action toevoegt.</li>
+      </ul>
+    </main>
+  </body>
+</html>
