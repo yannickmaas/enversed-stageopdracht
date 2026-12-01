@@ -2045,6 +2045,8 @@
     }
     pops = pops.filter((q) => T - q.at <= 1.8);
     drawBanner();
+    // test version (A–E), small and faint in the bottom-right corner on the side wall, for the field test
+    text(CTA, W - 9, H - 16, 13, 'rgba(214,204,240,.55)', 800);
     if (calibrating) g.drawImage(camLayer, 0, 0); // calibration screens on top of everything
   }
   let last = performance.now();
