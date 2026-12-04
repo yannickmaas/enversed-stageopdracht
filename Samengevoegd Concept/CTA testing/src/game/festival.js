@@ -1199,6 +1199,23 @@
   try {
     lastResult = JSON.parse(localStorage.getItem('fc_last') || 'null');
   } catch (e) {}
+  // Feedback after a day: goed / matig / kan beter, plus one tip about the weakest point.
+  // Kan beter: the goal was not reached. Goed: goal reached, at most 2 lost, at least half of the arrivals full
+  // (all three checkpoints) and the meters on average at least 50%. Otherwise: matig.
+  function verdict(r) {
+    const vals = Object.values(r.meters || {}),
+      avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 50,
+      full = r.fill ? r.fill[2] : 0;
+    let tip;
+    if (r.arrived < r.goal) tip = `Haal minstens ${r.goal} bezoekers naar het podium om de dag te halen.`;
+    else if (r.lost > 2) tip = r.mag ? 'Houd bezoekers met je hekken weg bij de magneet.' : 'Minder bezoekers laten verdwalen: bouw een duidelijke route.';
+    else if (full * 2 < r.arrived) tip = 'Leid bezoekers langs alle drie de checkpoints: volle bezoekers leveren de meeste punten op.';
+    else if (avg < 50) tip = 'Let bij de meldingen beter op de meters.';
+    else tip = 'Sterke dag! Probeer nog meer bezoekers vol op het podium te krijgen.';
+    if (r.arrived < r.goal) return { k: 'beter', t: 'Kan beter', tip, col: C.red };
+    if (r.lost <= 2 && full * 2 >= r.arrived && avg >= 50) return { k: 'goed', t: 'Goed gedaan', tip, col: '#2E9E5B' };
+    return { k: 'matig', t: 'Matig', tip, col: '#D99A1E' };
+  }
   function finish() {
     stats.score = stats.pts + Math.round(meterAvg() / 2);
     logDay();
@@ -1324,7 +1341,7 @@
       rr(gx - 62, 98, 124, 40, 12);
       g.fillStyle = next ? C.stageHi : C.ink;
       g.fill();
-      text(next ? 'Volgende' : 'Ingang', gx, 118, 19, C.paper, 800, 'center', 112);
+      text('Ingang', gx, 118, 19, C.paper, 800, 'center', 112);
       if (next) {
         const k = (T * 1.5) % 1;
         g.strokeStyle = `rgba(224,51,122,${1 - k})`;
@@ -1854,11 +1871,18 @@
       hasCta = CTA !== 'A',
       ctaH = CTA === 'C' || CTA === 'E' ? 250 : 170,
       y = hasCta ? 230 - ctaH / 2 : 240;
-    rr(x, y, w, 630 + (hasCta ? ctaH : 0), 26);
+    rr(x, y, w, 690 + (hasCta ? ctaH : 0), 26);
     g.fillStyle = C.paper;
     g.fill();
     text(`${LV.name} voorbij`, W / 2, y + 60, 46, C.ink, 800, 'center', w - 60);
-    text(`${stats.score} punten`, W / 2, y + 120, 34, C.stageHi, 800);
+    text(`${stats.score} punten`, W / 2, y + 112, 34, C.stageHi, 800);
+    const vd = verdict(lastResult || { ...stats, goal: LV.goal, meters });
+    rr(W / 2 - 110, y + 140, 220, 40, 20);
+    g.fillStyle = vd.col;
+    g.fill();
+    text(vd.t, W / 2, y + 160, 22, '#fff', 800, 'center', 200);
+    text(vd.tip, W / 2, y + 204, 18, C.ink, 500, 'center', w - 70);
+    const DY = 60;
     const rows = [
       [`Bezoekers op het podium`, `${stats.arrived} van ${LV.goal}`],
       [`Vol · halfvol · leeg`, `${stats.fill[2]} · ${stats.fill[1]} · ${stats.fill[0]}`],
@@ -1866,20 +1890,20 @@
       [`Festivalmeters`, `${meterAvg()}%`],
     ];
     rows.forEach(([a, b], i) => {
-      const yy = y + 190 + i * 50;
+      const yy = y + 190 + DY + i * 50;
       text(a, x + 50, yy, 24, C.ink, 600, 'left', (w - 100) * 0.66);
       text(b, x + w - 50, yy, 24, C.ink, 800, 'right', (w - 100) * 0.3);
       g.fillStyle = 'rgba(43,30,74,.12)';
       g.fillRect(x + 50, yy + 28, w - 100, 2);
     });
-    text('Jouw keuzes', W / 2, y + 392, 22, C.ink, 800);
+    text('Jouw keuzes', W / 2, y + 392 + DY, 22, C.ink, 800);
     made
       .slice(0, 4)
       .forEach((m, i) =>
         text(
           `${m.t}: ${m.late ? 'te laat' : m.l.toLowerCase()}`,
           W / 2,
-          y + 426 + i * 28 * Math.min(UI, 1.25),
+          y + 426 + DY + i * 28 * Math.min(UI, 1.25),
           18,
           m.late ? C.red : C.ink,
           500,
@@ -1887,8 +1911,8 @@
           w - 60,
         ),
       );
-    const by = y + 556 + (hasCta ? ctaH : 0);
-    if (hasCta) drawCta(x + 30, y + 548, w - 60, ctaH - 16);
+    const by = y + 556 + DY + (hasCta ? ctaH : 0);
+    if (hasCta) drawCta(x + 30, y + 548 + DY, w - 60, ctaH - 16);
     if (phaseT > 1.5) {
       rr(W / 2 - 150, by, 300, 48, 24);
       g.fillStyle = C.teal;
@@ -2007,7 +2031,9 @@
       return `<h2>Nog geen resultaat</h2><p>Speel eerst een festivaldag; daarna zie je hier hoe het ging.</p><button class="go" data-go="spelen">Spelen</button>`;
     const bar = (k, ic, n) =>
       `<div class="row"><span>${ic} ${n}</span><b>${r.meters[k]}%</b></div><div class="bar"><i style="width:${r.meters[k]}%"></i></div>`;
+    const vd = verdict(r);
     return `<h2>${esc(r.day)}</h2><div class="big">${r.score} punten</div>
+  <p class="verdict ${vd.k}">${vd.t}</p><p class="tip">${esc(vd.tip)}</p>
   <div class="row"><span>Bezoekers op het podium</span><b>${r.arrived} van ${r.goal}</b></div>
   ${r.fill ? `<div class="row"><span>Vol · halfvol · leeg</span><b>${r.fill[2]} · ${r.fill[1]} · ${r.fill[0]}</b></div>` : ''}
   <div class="row"><span>Verdwaald</span><b>${r.lost}${r.mag ? ` (${r.mag} door een magneet)` : ''}</b></div>

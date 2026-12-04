@@ -53,6 +53,15 @@ tik voor een hek, sleep om te verplaatsen, ⟳ om te draaien en ✕ om weg te ha
 
 Draait de bridge op een andere pc, open dan `index.html?bridge=ws://<ip-adres>:8765`.
 
+
+### Blokken vastzetten
+
+Ligt een blok **2 seconden stil met dezelfde vorm**, dan zet de bridge het vast (in het camerabeeld: blauwe rand,
+"vastgezet"). Een vastgezet blok blijft in het spel, ook als de herkenning het even afkeurt (gloed van een lamp,
+de magneet eronder, een hand erboven). Het verdwijnt pas als de vorm **helemaal** weg is: als minder dan 15% van de
+rechthoek nog de kleur van een blok heeft, gedurende 0,6 seconde. Instellen bovenin `bridge/camera_bridge.py`:
+`LOCK_AFTER_S`, `LOCK_KEEP_MIN`.
+
 ## Blokken
 
 De camera herkent twee soorten blokken als hek:

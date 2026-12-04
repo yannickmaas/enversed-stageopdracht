@@ -221,3 +221,17 @@ p {
   max-width: 60ch;
   padding: 0 12px;
 }
+
+/* feedback after a day: goed / matig / kan beter */
+.verdict {
+  display: inline-block;
+  margin: 6px 0 4px;
+  padding: 4px 16px;
+  border-radius: 999px;
+  color: #fff;
+  font-weight: 800;
+}
+.verdict.goed { background: #2E9E5B; }
+.verdict.matig { background: #D99A1E; }
+.verdict.beter { background: #E8453C; }
+.tip { margin-top: 0; }

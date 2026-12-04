@@ -178,6 +178,21 @@ TRACK_CONFIRM_FRAMES = 3
 TRACK_HOLD_S = 0.6           # seconds a confirmed chip survives without detection
 TRACK_POS_SMOOTH_S = 0.05     # time constant of the position smoothing (seconds; lower = follows faster)
 TRACK_HEADING_SMOOTH_S = 0.08 # time constant of the heading smoothing (seconds)
+# Locking blocks: a block that lies still with a consistent shape for LOCK_AFTER_S seconds is "vastgezet".
+# A locked block stays in the game even when a check rejects it for a moment (lamp glow, a magnet on the
+# screen, a hand over it). It is only removed when the shape is totally gone: less than LOCK_KEEP_MIN of its
+# rectangle still has the colour of a block, for longer than TRACK_HOLD_S.
+LOCK_AFTER_S = 2.0           # seconds still and the same shape before a block is locked
+LOCK_MOVE_MAX = 0.25         # moved more than this share of its short side: not still (timer restarts)
+LOCK_SIZE_MAX = 0.20         # long or short side changed more than 20%: not the same shape (timer restarts)
+LOCK_KEEP_MIN = 0.15         # share of the rectangle that must still look like a block to keep a locked block
+LOCK_STANDOUT_MIN = 0.25     # ... and that share must be this much higher than right around it (a light field or a
+                             # bright screen object that also has "block colour" does not keep a ghost alive)
+LOCK_SEEN_MIN = 0.8          # only lock a block that really was detected in at least 80% of the frames while still
+LOCK_V_DIFF_MAX = 45         # a locked block keeps its look: brightness (V) and saturation (S) of what is inside the
+LOCK_S_DIFF_MAX = 55         # rectangle may differ at most this much from the moment it was locked
+LOCK_STANDOUT_AT_LOCK = 0.5  # when locking, the block must stand out this clearly from the field around it
+LOCK_MAX_UNSEEN_S = 5.0      # a locked block that is not really detected for this long is released anyway (no ghosts)
 
 WINDOW_CAMERA = "People Manager - Camera"
 WINDOW_MASK = "Detection Mask"
@@ -1033,7 +1048,7 @@ class BlockTracker:
         self.tracks = []
         self.next_id = 1
 
-    def update(self, detections, now):
+    def update(self, detections, now, mask=None, hsv=None):
         dets = [d for d in detections if d.get("rect")]
         used, matched = set(), {}
         pairs = sorted(((np.hypot(d["rect"][0] - t["cx"], d["rect"][1] - t["cy"]), i, j)
@@ -1048,10 +1063,21 @@ class BlockTracker:
             cx, cy, L, S, th = d["rect"]
             if i not in matched:
                 self.tracks.append({"id": self.next_id, "cx": cx, "cy": cy, "L": L, "S": S, "th": th,
-                                    "hits": 1, "last": now, "box": d["box"]})
+                                    "hits": 1, "last": now, "box": d["box"], "still": now, "locked": False,
+                                    "n_still": 0, "seen_still": 0})
                 self.next_id += 1
                 continue
             t = self.tracks[matched[i]]
+            # same place and the same shape? otherwise the "still" timer restarts (and a locked block is moved)
+            moved = np.hypot(cx - t["cx"], cy - t["cy"]) > LOCK_MOVE_MAX * max(t["S"], 1)
+            reshaped = abs(L - t["L"]) > LOCK_SIZE_MAX * t["L"] or abs(S - t["S"]) > LOCK_SIZE_MAX * t["S"]
+            if moved or reshaped:
+                t["still"] = now
+                t["n_still"] = t["seen_still"] = 0
+                if t["locked"]:  # a locked block that jumps or changes shape is not the same block: unlock it
+                    t["locked"] = False
+                    print(f'[blok] #{t["id"]} losgelaten: verschoven of andere vorm')
+            t["seen_still"] += 1
             dt = max(0.0, now - t["last"]) or 1 / 30
             k = 1.0 if np.hypot(cx - t["cx"], cy - t["cy"]) > 0.5 * t["S"] else 1 - np.exp(-dt / TRACK_POS_SMOOTH_S)
             t["cx"] += (cx - t["cx"]) * k
@@ -1066,9 +1092,59 @@ class BlockTracker:
             t["hits"] += 1
             t["last"] = now
             t["box"] = d["box"]
-        self.tracks = [t for t in self.tracks
-                       if now - t["last"] <= (TRACK_HOLD_S if t["hits"] >= TRACK_CONFIRM_FRAMES else 0.25)]
-        return [dict(t, held=t["last"] < now) for t in self.tracks if t["hits"] >= TRACK_CONFIRM_FRAMES]
+            t["seen"] = now
+            if (not t["locked"] and t["hits"] >= TRACK_CONFIRM_FRAMES and now - t["still"] >= LOCK_AFTER_S
+                    and t["seen_still"] >= LOCK_SEEN_MIN * max(t["n_still"], 1)):
+                sig = _rect_look(mask, hsv, t)
+                if sig is not None and sig["cov"] - sig["ring"] >= LOCK_STANDOUT_AT_LOCK:
+                    t["locked"] = True
+                    t["sig"] = sig
+                    print(f'[blok] #{t["id"]} vastgezet')
+        for t in self.tracks:
+            t["n_still"] = t.get("n_still", 0) + 1  # frames since the block lies still (detected or not)
+        # A locked block that was not detected this frame stays as long as its shape is still (partly) there:
+        # enough of its rectangle has block colour, clearly more than right around it, and it still looks the same.
+        if mask is not None and hsv is not None:
+            for j, t in enumerate(self.tracks):
+                if t["locked"] and j not in used and now - t.get("seen", now) <= LOCK_MAX_UNSEEN_S:
+                    look = _rect_look(mask, hsv, t)
+                    if (look is not None and look["cov"] >= LOCK_KEEP_MIN
+                            and look["cov"] - look["ring"] >= LOCK_STANDOUT_MIN
+                            and abs(look["v"] - t["sig"]["v"]) <= LOCK_V_DIFF_MAX
+                            and abs(look["s"] - t["sig"]["s"]) <= LOCK_S_DIFF_MAX):
+                        t["last"] = now
+        keep = [t for t in self.tracks
+                if now - t["last"] <= (TRACK_HOLD_S if t["hits"] >= TRACK_CONFIRM_FRAMES else 0.25)]
+        for t in self.tracks:
+            if t["locked"] and t not in keep:
+                print(f'[blok] #{t["id"]} losgelaten: vorm weg of te lang niet herkend')
+        self.tracks = keep
+        return [dict(t, held=t.get("seen", t["last"]) < now) for t in self.tracks if t["hits"] >= TRACK_CONFIRM_FRAMES]
+
+
+def _rect_look(mask, hsv, t):
+    """How a tracked block's rectangle looks now: share with block colour inside (cov) and in a ring right
+    around it (ring), and the median brightness (v) and saturation (s) inside. None when it is off-frame."""
+    if mask is None or hsv is None:
+        return None
+    pts = np.array([_ints(x, y) for x, y in block_corners(t)], np.int32)
+    pad = max(6, int(0.25 * t["S"]))
+    x0, y0 = np.maximum(pts.min(axis=0) - pad, 0)
+    x1, y1 = pts.max(axis=0) + pad + 1
+    x1, y1 = min(x1, mask.shape[1]), min(y1, mask.shape[0])
+    if x1 <= x0 or y1 <= y0:
+        return None
+    poly = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.fillPoly(poly, [pts - (x0, y0)], 255)
+    grown = cv2.dilate(poly, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad + 1, 2 * pad + 1)))
+    inside, ring = poly > 0, (grown > 0) & (poly == 0)
+    if not inside.any():
+        return None
+    m = mask[y0:y1, x0:x1] > 0
+    h = hsv[y0:y1, x0:x1]
+    sel = inside & m if (inside & m).any() else inside  # the look of the part that still has block colour (a hand is not)
+    return {"cov": float(np.mean(m[inside])), "ring": float(np.mean(m[ring])) if ring.any() else 0.0,
+            "v": float(np.median(h[..., 2][sel])), "s": float(np.median(h[..., 1][sel]))}
 
 
 def block_corners(b):
@@ -1298,10 +1374,12 @@ def draw_chips(frame, chips):
 def draw_blocks(frame, blocks):
     for b in blocks:
         pts = np.array([_ints(x, y) for x, y in block_corners(b)], np.int32).reshape(-1, 1, 2)
-        cv2.polylines(frame, [pts], True, (0, 255, 0) if not b["held"] else (160, 160, 160), 3)
+        col = (255, 200, 0) if b.get("locked") else (0, 255, 0) if not b["held"] else (160, 160, 160)
+        cv2.polylines(frame, [pts], True, col, 3)
         x, y = _ints(b["cx"], b["cy"])
-        cv2.putText(frame, f'#{b["id"]} blok{" (vastgehouden)" if b["held"] else ""}', (x - 40, y),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        tag = " (vastgezet)" if b.get("locked") else ""
+        cv2.putText(frame, f'#{b["id"]} blok{tag}{" (vastgehouden)" if b["held"] else ""}', (x - 40, y),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, col, 2)
 
 
 def draw_preview(frame, objects, payload, mapper, fps, n_clients, rejected=()):
@@ -1739,7 +1817,7 @@ async def main(args):
             # a white area inside a chip is glare on that chip, not a block
             objects = [o for o in objects if not any(
                 np.hypot(o["center"][0] - c["center"][0], o["center"][1] - c["center"][1]) < c["r"] * 1.2 for c in chips)]
-            blocks = block_tracker.update(objects, time.perf_counter())
+            blocks = block_tracker.update(objects, time.perf_counter(), mask, cv2.cvtColor(frame, cv2.COLOR_BGR2HSV))
             payload = build_payload(blocks, mapper, frame_w, frame_h, chips)
 
             if args.debug and time.perf_counter() - last_debug >= 0.5:
