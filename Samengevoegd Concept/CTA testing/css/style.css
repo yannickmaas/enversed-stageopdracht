@@ -235,3 +235,6 @@ p {
 .verdict.matig { background: #D99A1E; }
 .verdict.beter { background: #E8453C; }
 .tip { margin-top: 0; }
+
+/* colour dot of a meter in the result tab */
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }

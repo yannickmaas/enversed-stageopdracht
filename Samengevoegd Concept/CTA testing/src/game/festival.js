@@ -1,6 +1,8 @@
 /*
  * Festivalcrew – samengevoegd concept
- * De spelregels: festivaldagen, bezoekers, hekken, checkpoints, magneten, meldingen, meters en de tabbladen.
+ * De spelregels: jij bent de crewleider en bouwt in drie dagen het festival op. Bezoekers komen binnen bij de ingang;
+ * met blokken (hekken) leid je ze langs de stands (Schoonmaak, Bar, EHBO, Stroomkast) naar de finish bij het hoofdpodium.
+ * Elke stand die een bezoeker haalt, vult de meter van die stand. Een dag loopt direct door in de volgende.
  * Gebruikt window.CAM uit src/camera/camera.js als die er is; zonder camera werkt alles met touch of muis.
  * Phaser (src/scenes/FestivalScene.js) draait de gameloop en toont het speelveld: deze file tekent elk
  * frame in het canvas `view`, dat de scene als Phaser-texture laat zien. De invoer (touch/muis) loopt via `cv`,
@@ -15,8 +17,31 @@
   view.width = W;
   view.height = H;
   // paper blocks seen by the camera are fences too (same collision); with the camera on, the field ignores touch
+  // Every fence (paper block or touch fence) is a real Enversed Studios case: the four projects from the research
+  // document (ResearchDoc ch. 07). Following its principles 'Mechanic With Purpose' and 'Experience the Expertise',
+  // a case is not explained in text: the fence does what the case is about, so you feel it instead of reading it.
+  //   Sendcloud (Delivery Dash, power-ups)        -> Boost!     the visitor walks faster for a moment
+  //   Alpheios (cleanroom: see good and wrong)    -> Schoon!    a sparkle and +1 coin
+  //   Windpark Krammer (360° tour of a turbine)   -> Rugwind!   a gust carries the visitor further
+  //   Midpoint Brabant (VR truck inspection)      -> Gekeurd ✓  the visitor is checked for a moment, then goes on
+  // The effects are the same in every CTA version (equal gameplay); only how much of the case you see differs.
+  // Source: enversedstudios.com (portfolio pages, December 2026).
+  const CASES = [
+    { n: 'Sendcloud', fx: 'boost', w: 'Boost!', r: 'Delivery Dash: beursgame met power-ups' },
+    { n: 'Alpheios', fx: 'clean', w: 'Schoon!', r: 'VR-training: zien wat je goed en fout doet' },
+    { n: 'Windpark Krammer', fx: 'wind', w: 'Rugwind!', r: '360°-tour door een windturbine' },
+    { n: 'Midpoint Brabant', fx: 'check', w: 'Gekeurd ✓', r: 'VR-training: vrachtwagens keuren' },
+  ];
+  const caseMap = new WeakMap();
+  let caseNext = 0,
+    usedCases = new Set(),
+    casePopAt = {};
+  const caseFor = (w) => {
+    if (!caseMap.has(w)) caseMap.set(w, caseNext++ % CASES.length);
+    return caseMap.get(w);
+  };
   const camWalls = () =>
-    window.CAM ? CAM.wallList().map((w) => ({ x: w.x, y: w.y, hw: w.hw, hh: w.hh, a: w.ar })) : [];
+    window.CAM ? CAM.wallList().map((w) => ({ x: w.x, y: w.y, hw: w.hw, hh: w.hh, a: w.ar, cs: caseFor(w) })) : [];
   const camOn = () => !!(window.CAM && CAM.state().connected);
   // Fences come only from the paper blocks (camera). Touch is only for the notifications, start and result screens.
   // For testing without camera: index.html?hekken=touch lets you place fences with touch or mouse.
@@ -42,8 +67,15 @@
     red: '#E8453C',
     fence: '#F2A93B',
   };
+  // Inactivity (see README): activity = a block is laid, moved or taken away (camera), or a tap/drag (touch version).
+  //  - Every day only counts after activity in that day. Zaterdag and Zondag wait (WAIT_S) for a block to be moved;
+  //    without it the game goes back to the idle screen and books nothing more. So nobody earns results on a day
+  //    they did not play, e.g. when a player walks away after Vrijdag and leaves the blocks on the table.
+  //  - During a day: no activity for DAY_IDLE_S -> idle screen. A day takes about 30 s, so watching a good route is fine.
   const NIGHT_S = 40,
     IDLE_S = 25,
+    WAIT_S = 20,
+    DAY_IDLE_S = 45,
     VISITORS = 10,
     NEXT_PAUSE = 2, // seconds between two visitors (they may overlap)
     STUCK_S = 10; // day: 10 visitors, strictly one at a time; the next starts 6 s after the previous arrived or got lost
@@ -75,6 +107,9 @@
       name: 'Vrijdag',
       fences: 3,
       goal: 4,
+      st: ['stroom', 'sfeer', 'veilig'], // which stand each checkpoint is (same order as cps)
+      story: ['Vrijdag: de poorten gaan open', 'Jij bent de crewleider. Breng een bezoeker langs alle 3 stands naar de finish 🏁.'],
+      extra: null,
       vehicle: 'de foodtruck',
       gate: { x: 396, y: 118 },
       gates: [396],
@@ -114,12 +149,15 @@
       ],
       mags: [[660, 590, 120]], // Vrijdag iets eenvoudiger: kleiner magneetbereik (was 150)
     },
-    // Zaterdag en zondag: hetzelfde veld als vrijdag (zie het blok direct hieronder), alleen de checkpoints staan anders.
-    // Het enige extra obstakel komt uit de keuze aan het eind van de vorige dag.
+    // Zaterdag en zondag: hetzelfde veld als vrijdag (zie het blok direct hieronder), alleen de stands staan anders,
+    // plus één nieuw obstakel per dag (extra).
     {
       name: 'Zaterdag',
       fences: 3,
       goal: 4,
+      st: ['onderhoud', 'veilig', 'stroom'],
+      story: ['Zaterdag: het wordt drukker', 'Breng een bezoeker langs alle 3 stands naar de finish.'],
+      extra: null, // the new problem of the day comes from the weakest meter (see consequence())
       vehicle: 'de golfkar van de crew',
       cps: [
         [250, 240],
@@ -131,6 +169,9 @@
       name: 'Zondag',
       fences: 2,
       goal: 6,
+      st: ['sfeer', 'onderhoud', 'stroom'],
+      story: ['Zondag: de grote finale', 'Breng een bezoeker langs alle 3 stands naar de finish.'],
+      extra: null,
       vehicle: 'de golfkar van de crew',
       cps: [
         [330, 240],
@@ -145,13 +186,24 @@
       for (const k of ['gate', 'gates', 'stage', 'obst', 'mud', 'path', 'gen', 'fuse', 'cable', 'spots', 'mags'])
         if (!(k in d)) d[k] = F[k];
   }
-  // Checkpoints work as in People Manager: every checkpoint a visitor passes fills them up.
-  // 0 checkpoints = leeg, 1-2 = halfvol, all 3 = vol. Points at the stage by state.
+  // Stands (the checkpoints): every stand a visitor passes adds to the meter of that stand and gives points.
+  // fill (for the stats): 0 stands = leeg, 1-2 = halfvol, all 3 = vol.
   const R_CP = 42,
-    FILL_NAMES = ['leeg', 'halfvol', 'vol'],
-    FILL_PTS = [1, 5, 20];
-  // Magnets (as in People Manager): pull visitors within range, harder the closer; within `core` px they are caught (= lost).
-  const MAGNET = { pull: 520, core: 24, suck: 0.6 };
+    R_BIG = 58, // an expanded stand (bought with coins) is bigger and easier to reach
+    STAND_COINS = 3, // festival coins a visitor pays at a stand
+    STAGE_COINS = 5, // ... and at the finish
+    UPGRADE_COST = 30, // start of Zaterdag/Zondag: with this much in the till a stand is expanded automatically
+    STAND_GAIN = 4; // meter % per visitor at a stand (a good weekend ends around 70-80%)
+  // The four stands (kind, name, colour, stand). Not white, grey or salmon: the camera would see those as blocks.
+  const METERS = [
+    ['onderhoud', 'Onderhoud', '#8C6BC8', 'Schoonmaak'],
+    ['sfeer', 'Sfeer', '#E0337A', 'Bar'],
+    ['veilig', 'Veiligheid', '#FFC94A', 'EHBO'],
+    ['stroom', 'Elektriciteit', '#19B3A6', 'Stroomkast'],
+  ];
+  const MET = Object.fromEntries(METERS.map(([k, n, col, stand]) => [k, { n, col, stand }]));
+  // Magnets do not catch visitors any more: they push them aside and send them another way (omleiden).
+  const MAGNET = { push: 430, core: 24 };
   let L = 0,
     LV,
     GATE,
@@ -166,15 +218,18 @@
   function setLevel(i) {
     L = i;
     LV = LEVELS[i];
-    CPS = LV.cps.map(([x, y], k) => ({ x, y, k, flash: -9 }));
+    CPS = LV.cps.map(([x, y], k) => ({ x, y, k, m: LV.st[k], flash: -9, r: bigStands.has(LV.st[k]) ? R_BIG : R_CP }));
     MAGS = LV.mags.map(([x, y, r]) => ({ x, y, r }));
     GATE = LV.gate;
     STAGE = LV.stage;
     MAX_FENCES = LV.fences;
     MUD = LV.mud.map((m) => ({ ...m }));
+    DARK = [];
     OBST = LV.obst.map((o) => ({ ...o, mover: o.mover ? { ...o.mover } : null }));
     SPOTS = Object.entries(LV.spots).map(([id, [x, y]]) => ({ id, x, y, ...SPOT_TXT[id] }));
   }
+  let bigStands = new Set(), // stands expanded with coins this weekend
+    DARK = []; // power failure zones (weak Elektriciteit): dark, visitors walk slowly there
   setLevel(0);
   let CHOICES = [
     { t: 'De generator had geen brandstof meer', ok: false },
@@ -212,7 +267,7 @@
     choiceRes = null;
     battery = NIGHT_S;
     nightLen = NIGHT_S;
-    resetCrew();
+    finishAt = 0;
     stats = {
       arrived: 0,
       lost: 0,
@@ -223,19 +278,24 @@
       pts: 0,
       fill: [0, 0, 0],
       mag: 0,
+      visits: 0,
     };
   }
   // ---- CTA variants: field test in the Experience Center (which version makes Enversed Studios most memorable?) ----
   // index.html?cta=A … E picks a version; ?cta=wissel rotates A→E for every new player (start from the attract screen).
   // Every finished day is logged in this browser; press L to download the log as CSV.
-  const CTA_URL = 'https://enversed.com/'; // link behind the QR codes: replace with the Enversed Studios page
+  const CTA_URL = 'https://enversedstudios.com/en/showcases/'; // link behind the QR code (version E): the cases
+  // The versions are steps in how visible Enversed Studios is, all inside the game (based on the cases):
   const CTA_VARIANTS = {
-    A: 'Geen call-to-action (controle)',
-    B: 'Boodschap op het eindscherm',
-    C: 'QR-code naar Enversed Studios',
-    D: 'Boodschap verweven in het spel',
-    E: 'Crewprofiel + QR-code als souvenir',
+    A: 'Controle: hekken zonder case',
+    B: 'Casenaam op elk hek',
+    C: 'Casenaam + korte uitroep bij afketsen',
+    D: 'C + terugblik op de cases na zondag',
+    E: 'D + QR-code naar de cases',
   };
+  const showCaseName = () => CTA !== 'A',
+    showCaseLine = () => 'CDE'.includes(CTA),
+    showCaseRecap = () => 'DE'.includes(CTA);
   const CTA_PARAM = (new URLSearchParams(location.search).get('cta') || 'A').toUpperCase();
   const CTA_ROTATE = CTA_PARAM === 'WISSEL';
   let CTA = CTA_VARIANTS[CTA_PARAM] ? CTA_PARAM : 'A';
@@ -261,23 +321,23 @@
   const PROFILES = {
     sfeer: ['De Sfeermaker', 'Jij zorgt dat iedereen het naar zijn zin heeft.'],
     veilig: ['De Veiligheidsbewaker', 'Bij jou gaat niemand onnodig risico lopen.'],
-    schoon: ['De Netheidsheld', 'Jij houdt het terrein en het overzicht schoon.'],
-    crew: ['De Teamcaptain', 'Jij zorgt dat je crew het volhoudt.'],
+    onderhoud: ['De Onderhoudsheld', 'Jij houdt het terrein netjes en alles draaiende.'],
+    stroom: ['De Stroomexpert', 'Bij jou valt de stroom nooit uit.'],
   };
   const profileOf = (m) => Object.keys(PROFILES).reduce((a, k) => (m[k] > m[a] ? k : a), 'sfeer');
   // log of finished days for the field test
   function logDay() {
     try {
       const log = JSON.parse(localStorage.getItem('fc_cta_log') || '[]');
-      log.push({ tijd: new Date().toISOString(), versie: CTA, dag: LV.name, score: stats.score, podium: stats.arrived, doel: LV.goal,
-        verdwaald: stats.lost, meters: meterAvg(), keuzes: made.length, profiel: PROFILES[profileOf(meters)][0] });
+      log.push({ tijd: new Date().toISOString(), versie: CTA, dag: LV.name, bezoekers: stats.sent, score: stats.score, munten: earned,
+        niveau: TIERS[tierOf(weekendSent + stats.sent)][1], podium: stats.arrived, verdwaald: stats.lost, stands: stats.visits });
       localStorage.setItem('fc_cta_log', JSON.stringify(log));
     } catch (e) {}
   }
   function downloadLog() {
     let log = [];
     try { log = JSON.parse(localStorage.getItem('fc_cta_log') || '[]'); } catch (e) {}
-    const cols = ['tijd', 'versie', 'dag', 'score', 'podium', 'doel', 'verdwaald', 'meters', 'keuzes', 'profiel'];
+    const cols = ['tijd', 'versie', 'dag', 'bezoekers', 'score', 'munten', 'niveau', 'podium', 'verdwaald', 'stands'];
     const csv = [cols.join(';')].concat(log.map((r) => cols.map((c) => String(r[c] ?? '').replace(/;/g, ',')).join(';'))).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
@@ -308,155 +368,118 @@
     return true;
   }
 
+  let dayStats = null,
+    coins = 0, // in the till now
+    earned = 0, // earned this weekend
+    spent = 0,
+    standCoins = {}, // earned per stand this weekend
+    weekendScore = 0,
+    weekendSent = 0, // visitors needed this weekend (fewer = better)
+    dayLog = [],
+    weekendStart = 0,
+    prevVerdict = null,
+    tip = null; // idle screen: the open '?' explanation
+  function earn(n, m) {
+    stats.pts += n; // the day's score = the coins earned that day
+    coins += n;
+    earned += n;
+    if (m) standCoins[m] = (standCoins[m] || 0) + n;
+  }
+  // Start of Zaterdag/Zondag: the festival invests its coins by itself (no choice screen): the weakest stand of
+  // today that is not expanded yet gets bigger, if there are enough coins in the till.
+  function invest() {
+    const cand = [...new Set(LV.st)].filter((m) => !bigStands.has(m)).sort((a, b) => (standCoins[a] || 0) - (standCoins[b] || 0));
+    if (!cand.length) return null;
+    if (coins < UPGRADE_COST) return `Nog ${UPGRADE_COST - coins} munten nodig om een stand uit te breiden.`;
+    coins -= UPGRADE_COST;
+    spent += UPGRADE_COST;
+    bigStands.add(cand[0]);
+    return `${UPGRADE_COST} munten geïnvesteerd: de ${MET[cand[0]].stand} is uitgebreid.`;
+  }
+  let armed = false, // the current day counts (there was activity in it)
+    dayStart = 0;
+  const counting = () => phase === 'day' && armed;
+  // The problem of the next day comes from the stand that got the fewest visitors this weekend.
+  const CONS = {
+    onderhoud: ['Te weinig bij de Schoonmaak', 'Er ligt modder op het terrein.'],
+    veilig: ['Te weinig bij de EHBO', 'Geen stewards: de magneet duwt harder en verder.'],
+    stroom: ['Te weinig bij de Stroomkast', 'Stroomstoring: in het donker lopen bezoekers langzaam.'],
+    sfeer: ['Te weinig bij de Bar', 'Er staat een rij die de doorgang blokkeert.'],
+  };
+  let testMeters = null; // tests only (window.__fc.sim)
+  function consequence() {
+    const weak = METERS.map(([k]) => k).reduce((a, k) => ((standCoins[k] || 0) < (standCoins[a] || 0) ? k : a));
+    const [x, y] = freeSpot();
+    if (weak === 'onderhoud') MUD.push({ x, y, rx: 110, ry: 44 });
+    if (weak === 'veilig') MAGS.forEach((m) => (m.r = Math.round(m.r * 1.3)));
+    if (weak === 'stroom') DARK.push({ x, y, rx: 130, ry: 70 });
+    if (weak === 'sfeer') applyMod('queue');
+    return { weak, t: CONS[weak][0], s: CONS[weak][1] };
+  }
   function go(p, lvl) {
     const from = phase;
     phase = p;
     phaseT = 0;
-    if (p === 'day' && from === 'attract') nextVariant(); // a new player: next version when rotating
+    tip = null;
     if (p === 'day') {
-      setLevel(lvl ?? L);
+      const newWeekend = from === 'attract' || from === 'end';
+      if (newWeekend) {
+        nextVariant(); // a new player: next version when rotating
+        resetMeters();
+        if (testMeters) Object.assign(standCoins, testMeters); // tests: visits per stand
+        resetCoins();
+        weekendStart = T;
+        weekendScore = 0;
+        weekendSent = 0;
+        dayLog = [];
+        prevVerdict = null;
+      }
+      const day = lvl ?? (newWeekend ? 0 : L);
+      LV = LEVELS[day];
+      const bought = day > 0 ? invest() : null; // before setLevel: an expanded stand is built bigger
+      setLevel(day);
       reset();
       pickGate();
-      for (const m of carryMods) applyMod(m); // what was chosen at the end of the previous day
-      carryMods = [];
-      lastInput = T;
+      if (LV.extra) applyMod(LV.extra);
+      const cons = day > 0 ? consequence() : null; // one new problem per day, from the weakest meter
+      dayStart = T;
+      armed = newWeekend; // Vrijdag starts by a block or tap (that is activity); later days must be started again
+      if (newWeekend) lastInput = T;
+      const [t, sub] = LV.story;
       say(
-        `${LV.name}: dagdienst`,
-        (CTA === 'D' ? 'Een crew-training van Enversed Studios. ' : '') +
-          `Er komen ${VISITORS} bezoekers, één voor één. Leid er ${LV.goal} naar het hoofdpodium.`,
-        3,
+        prevVerdict ? `${prevVerdict} · ${t}` : t,
+          (cons ? `${cons.t}: ${cons.s.charAt(0).toLowerCase() + cons.s.slice(1)} ` : '') +
+          sub +
+          (bought ? ' ' + bought : '') +
+          (armed ? '' : TOUCH_FENCES ? ' Tik om verder te spelen.' : ' Verleg een blok om verder te spelen.'),
+        cons ? 7 : 3.6,
       );
     }
     if (p === 'attract') {
-      carryMods = [];
+      resetCoins();
       setLevel(0);
+      resetMeters();
       reset();
     }
   }
 
-  // ---- Festivalcrew: decisions between visitors. Every choice moves the meters, can change the terrain,
-  // and the last choice with a power risk decides what caused tonight's outage ----
-  const CARD_S = 9; // seconds to choose; no choice = the second option ("let it happen")
-  const METERS = [
-    ['sfeer', '🎉', 'Sfeer'],
-    ['veilig', '🦺', 'Veiligheid'],
-    ['schoon', '🧹', 'Netheid'],
-    ['crew', '⚡', 'Crew'],
-  ];
-  const CARDS = [
-    {
-      t: 'Regenbui op komst',
-      o: [
-        { l: 'Rijplaten leggen', fx: { crew: -8, schoon: 6 }, note: 'Het pad blijft begaanbaar' },
-        {
-          l: 'Niets doen',
-          fx: { schoon: -10 },
-          mod: 'mud',
-          cause: 'regen',
-          note: 'Er ontstaat modder op het terrein',
-        },
-      ],
-    },
-    {
-      t: 'Lange rij bij de bar',
-      o: [
-        {
-          l: 'Extra bar openen',
-          fx: { sfeer: 6, crew: -6 },
-          mod: 'bar',
-          note: 'Er staat een extra bar op het terrein',
-        },
-        {
-          l: 'Rij laten staan',
-          fx: { sfeer: -8 },
-          mod: 'queue',
-          note: 'De rij blokkeert een stuk van het terrein',
-        },
-      ],
-    },
-    {
-      t: 'Foodtruck zonder stroom',
-      o: [
-        {
-          l: 'Extra aggregaat',
-          fx: { sfeer: 5, crew: -4 },
-          mod: 'agg',
-          cause: 'aggregaat',
-          note: 'Er staat een aggregaat op het terrein',
-        },
-        { l: 'Truck sluiten', fx: { sfeer: -6 }, note: 'Geen eten bij de foodtruck' },
-      ],
-    },
-    {
-      t: 'Te druk voor het podium',
-      o: [
-        {
-          l: 'Beveiliging inzetten',
-          fx: { veilig: 8, crew: -6 },
-          mod: 'fence',
-          note: 'Je krijgt een extra hek',
-        },
-        {
-          l: 'Laten gaan',
-          fx: { veilig: -10 },
-          mod: 'crowd',
-          note: 'Publiek neemt een deel van het podium in',
-        },
-      ],
-    },
-    {
-      t: 'Toiletten verstopt',
-      o: [
-        {
-          l: 'Dixi’s erbij zetten',
-          fx: { schoon: 8, crew: -3 },
-          mod: 'dixi',
-          note: 'Er staan extra dixi’s op het terrein',
-        },
-        { l: 'Bordje “defect”', fx: { schoon: -10, sfeer: -3 }, note: 'Bezoekers zijn er niet blij mee' },
-      ],
-    },
-    {
-      t: 'Bevoorrading loopt achter',
-      o: [
-        {
-          l: 'Golfkar inzetten',
-          fx: { crew: 6 },
-          mod: 'cart',
-          cause: 'golfkar',
-          note: 'Er rijdt een golfkar over het terrein',
-        },
-        { l: 'Alles sjouwen', fx: { crew: -10 }, note: 'De crew raakt moe' },
-      ],
-    },
-    {
-      t: 'Lichtshow wil meer stroom',
-      o: [
-        { l: 'Extra lampen aan', fx: { sfeer: 10 }, note: 'De show wordt spectaculair' },
-        { l: 'Normaal laten', fx: { sfeer: -4 }, note: 'Een rustigere show' },
-      ],
-    },
-  ];
   let meters = {},
-    card = null,
-    cause = 'voertuig',
-    deck = [],
-    lastCardAt = -1,
-    nightLen = 40,
-    made = [],
-    dayCardShown = false, // the choice comes once per day, when all visitors of that day are in
+    made = [], // (kept for the result tab: no more choice cards)
     finishAt = 0,
-    carryMods = []; // terrain changes chosen at the end of a day, applied to the next day
-  function resetCrew() {
-    dayCardShown = false;
-    finishAt = 0;
-    meters = { sfeer: 50, veilig: 50, schoon: 50, crew: 50 };
-    card = null;
-    cause = 'voertuig';
-    lastCardAt = -1;
-    made = [];
-    deck = [...CARDS].sort(() => Math.random() - 0.5).slice(0, 4);
+    cause = 'voertuig',
+    nightLen = 40;
+  function resetCoins() {
+    usedCases = new Set();
+    casePopAt = {};
+    caseNext = (Math.random() * CASES.length) | 0;
+    coins = earned = spent = 0;
+    standCoins = {};
+    bigStands = new Set();
   }
+  function resetMeters() {
+    meters = { onderhoud: 20, sfeer: 20, veilig: 20, stroom: 20 }; // the festival still has to be built
+  }
+  resetMeters();
   function pathPoint(t) {
     const P = LV.path,
       seg = [];
@@ -483,7 +506,7 @@
         y = py + (Math.random() - 0.5) * 60;
       if (
         OBST.every((o) => Math.hypot(o.x - x, o.y - y) > o.hw + 80) &&
-        CPS.every((c) => Math.hypot(c.x - x, c.y - y) > R_CP + 90) &&
+        CPS.every((c) => Math.hypot(c.x - x, c.y - y) > c.r + 90) &&
         MAGS.every((m) => Math.hypot(m.x - x, m.y - y) > m.r * 0.6 + 60) &&
         y < STAGE.y - 70 &&
         y > 230
@@ -496,7 +519,7 @@
       const x = 90 + Math.random() * (W - 180), y = 240 + Math.random() * (STAGE.y - 320);
       const d = Math.min(
         ...OBST.map((o) => Math.hypot(o.x - x, o.y - y) - o.hw),
-        ...CPS.map((c) => Math.hypot(c.x - x, c.y - y) - R_CP),
+        ...CPS.map((c) => Math.hypot(c.x - x, c.y - y) - c.r),
         ...MAGS.map((m) => Math.hypot(m.x - x, m.y - y) - m.r * 0.6),
       );
       if (d > bestD) { bestD = d; best = [x, y]; }
@@ -510,7 +533,7 @@
     if (m === 'bar') OBST.push({ n: 'Bar 2', x, y, hw: 58, hh: 36, a: 0, col: '#F26B3A' });
     if (m === 'queue')
       OBST.push({ n: 'Rij', x, y, hw: 80, hh: 15, a: (Math.random() - 0.5) * 0.6, col: '#C7517A' });
-    if (m === 'agg') OBST.push({ n: 'Aggregaat', x, y, hw: 46, hh: 30, a: 0, col: '#5F6B7A' });
+    if (m === 'agg') OBST.push({ n: 'Aggregaat', x, y, hw: 46, hh: 30, a: 0, col: '#3A4A8C' }); // not grey: the camera reads grey as a block
     if (m === 'dixi') OBST.push({ n: 'Dixi’s', x, y, hw: 40, hh: 32, a: 0, col: '#3EA06B' });
     if (m === 'fence') MAX_FENCES++;
     if (m === 'crowd') {
@@ -540,24 +563,6 @@
           mover: { x0: 110, x1: 680, v: 130 },
         });
     }
-  }
-  function choose(i, late) {
-    const o = card.c.o[i];
-    for (const [k, v] of Object.entries(o.fx)) meters[k] = Math.max(0, Math.min(100, meters[k] + v));
-    if (o.mod) carryMods.push(o.mod); // the terrain change shows up on the next day
-    if (o.cause) cause = o.cause;
-    made.push({ t: card.c.t, l: o.l, late });
-    pop(W / 2, 330, (late ? 'Te laat! ' : '') + (o.mod ? 'Volgende dag: ' + o.note.charAt(0).toLowerCase() + o.note.slice(1) : o.note), late ? '#FF8A7A' : C.sun);
-    card = null;
-  }
-  function cardHit(x, y) {
-    const G = (card && card.geo) || { top: 100, optTop: 160, optH: 102, bottom: 300 };
-    if (x < 50 || x > W - 50 || y < G.top || y > G.bottom) return -1;
-    if (y >= G.optTop && y <= G.optTop + G.optH) {
-      if (x >= 66 && x <= W / 2 - 8) return 0;
-      if (x >= W / 2 + 8 && x <= W - 66) return 1;
-    }
-    return -2;
   }
   // ---- Night: clues and answers follow from the cause ----
   const CAUSES = {
@@ -755,6 +760,24 @@
         if (vn < -40) {
           p.bounceT = 0.4;
           p.hop = 0.3;
+          if (o.cs != null && T - (p.fxAt ?? -9) > 1) {
+            // the case effect (same in every version)
+            const c = CASES[o.cs];
+            p.fxAt = T;
+            if (c.fx === 'boost') p.boostT = 1.5;
+            if (c.fx === 'wind') p.windT = 0.7;
+            if (c.fx === 'check') p.checkT = 0.6;
+            if (c.fx === 'clean') p.sparkT = 0.8;
+            if (counting()) {
+              usedCases.add(o.cs);
+              if (c.fx === 'clean') earn(1);
+              if (T - (casePopAt[o.cs] ?? -99) > 2.5) {
+                casePopAt[o.cs] = T;
+                // a short shout, readable at a glance: A and B only the effect, from C on with the client's name
+                pop(o.x, o.y - 40, showCaseLine() ? `${c.n}: ${c.w}` : c.w, C.sun);
+              }
+            }
+          }
         }
       } // a real bounce: fly back for a moment and hop
       if (o.mover) {
@@ -821,71 +844,74 @@
         continue;
       }
       p.ph += dt * 9;
+      if (p.sparkT > 0) p.sparkT -= dt;
+      if (p.checkT > 0) {
+        // Midpoint Brabant: checked for a moment, standing still
+        p.checkT -= dt;
+        continue;
+      }
+      if (p.boostT > 0) p.boostT -= dt;
+      if (p.windT > 0) p.windT -= dt;
       let dx = 0,
         dy = 1;
       /* straight on: every visitor walks and bounces the same way */ if (p.slideT > 0) {
         p.slideT -= dt;
-        dx += p.slide[0] * 1.4;
-        dy += p.slide[1] * 1.4;
+        const k = p.windT > 0 ? 1.9 : 1.4; // Windpark Krammer: a gust carries the visitor further along the fence
+        dx += p.slide[0] * k;
+        dy += p.slide[1] * k;
       }
       if (p.auto) {
         const tx = STAGE.x + STAGE.w / 2 - p.x;
         dx += Math.max(-1, Math.min(1, tx / 200)) * 0.8;
       } // attract: they walk to the stage by themselves
-      const inMud = MUD.some((m) => ((p.x - m.x) / m.rx) ** 2 + ((p.y - m.y) / m.ry) ** 2 < 1),
+      const inMud = MUD.concat(DARK).some((m) => ((p.x - m.x) / m.rx) ** 2 + ((p.y - m.y) / m.ry) ** 2 < 1),
         l = Math.hypot(dx, dy) || 1,
-        sp = p.sp * (inMud ? 0.4 : 1);
+        sp = p.sp * (inMud ? 0.4 : 1) * (p.boostT > 0 ? 1.2 : 1); // Sendcloud: boost
       p.vx += ((dx / l) * sp - p.vx) * Math.min(1, dt * (p.bounceT > 0 ? 0.5 : 2.2));
       p.vy += ((dy / l) * sp - p.vy) * Math.min(1, dt * (p.bounceT > 0 ? 0.5 : 2.2));
       if (p.bounceT > 0) p.bounceT -= dt;
       if (p.hop > 0) p.hop -= dt;
-      if (p.mag) {
-        // caught by a magnet: sucked in, shrinks, gone (counts as lost)
-        const m = p.mag,
-          k = Math.min(1, dt * 9);
-        p.magT += dt;
-        p.x += (m.x - p.x) * k;
-        p.y += (m.y - p.y) * k;
-        if (p.magT >= MAGNET.suck) {
-          p.st = 'gone';
-          if (phase === 'day') {
-            stats.lost++;
-            stats.mag++;
-            pop(m.x, m.y - 40, `${p.name} is door een magneet gegrepen`, '#FF8A7A');
-          }
-        }
-        continue;
-      }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       collide(p);
       for (const m of MAGS) {
-        const mx = m.x - p.x,
-          my = m.y - p.y,
-          d = Math.hypot(mx, my);
-        if (d > m.r) continue;
-        if (d < MAGNET.core) {
-          p.mag = m;
-          p.magT = 0;
-          break;
+        // redirect: within range the magnet pushes the visitor sideways and away from its core, so they walk off
+        // in another direction. Nobody is caught; they just end up somewhere else on the field.
+        const mx = p.x - m.x,
+          my = p.y - m.y,
+          d = Math.hypot(mx, my) || 1;
+        if (d > m.r) {
+          if (p.magM === m) p.magM = null;
+          continue;
+        }
+        if (p.magM !== m) {
+          p.magM = m;
+          p.magSide = mx < 0 ? -1 : 1; // pushed out on the side they come in
+          if (!p.auto && counting()) {
+            stats.mag++;
+            pop(m.x, m.y - m.r - 16, `${p.name} wordt omgeleid`, '#B6ABD3');
+          }
         }
         const kk = 1 - d / m.r,
-          v = MAGNET.pull * kk * kk * dt;
-        p.x += (mx / d) * v;
-        p.y += (my / d) * v;
+          v = MAGNET.push * kk * dt;
+        p.x += p.magSide * v + (mx / d) * v * 0.6;
+        p.y += (my / d) * v * 0.6;
+        p.slide = [p.magSide, 0.35];
+        p.slideT = 0.35;
       }
-      for (const c of CPS) {
+      // Stands only react while a day really counts: on the idle screen (and while a day waits for a block) visitors
+      // walk past them without anything happening, so nothing lights up that could look like play or a block.
+      for (const c of counting() ? CPS : []) {
         if (p.taken.has(c.k)) continue;
-        if (Math.abs(p.x - c.x) < R_CP + 10 && Math.abs(p.y - c.y) < R_CP + 10) {
+        if (Math.abs(p.x - c.x) < c.r + 10 && Math.abs(p.y - c.y) < c.r + 10) {
           p.taken.add(c.k);
           c.flash = T;
-          const n = p.taken.size;
-          pop(
-            c.x,
-            c.y - R_CP - 24,
-            n === 3 ? `${p.name} is vol!` : `${p.name}: checkpoint ${c.k + 1}`,
-            n === 3 ? C.sun : '#7BD389',
-          );
+          if (!p.auto && counting()) {
+            // a visitor at a stand pays festival coins
+            stats.visits++;
+            earn(STAND_COINS, c.m);
+            pop(c.x, c.y - c.r - 24, `${MET[c.m].stand} ${p.taken.size}/3 · +${STAND_COINS} munten`, MET[c.m].col);
+          }
         }
       }
       if (p.x < 20) {
@@ -911,21 +937,21 @@
           STAGE.x + 30 + Math.random() * (STAGE.w - 60),
           STAGE.y + 40 + Math.random() * (STAGE.h - 70),
         ];
-        if (!p.auto && phase === 'day') {
+        if (!p.auto && counting()) {
           const st = fillOf(p);
           stats.arrived++;
           stats.fill[st]++;
-          stats.pts += FILL_PTS[st];
+          earn(STAGE_COINS);
           pop(
             p.stand[0],
             STAGE.y - 14,
-            `✓ ${p.name} komt ${FILL_NAMES[st]} aan`,
-            st === 2 ? C.sun : '#7BD389',
+            st === 2 ? `🏁 ${p.name}: alle 3 stands en de finish!` : `${p.name} is bij de finish, maar mist ${3 - p.taken.size} stand${3 - p.taken.size > 1 ? 's' : ''}`,
+            st === 2 ? C.sun : '#FF8A7A',
           );
         }
       } else if (p.y > H + 20) {
         p.st = 'gone';
-        if (!p.auto && phase === 'day') {
+        if (!p.auto && counting()) {
           stats.lost++;
           pop(p.x, H - 40, `${p.name} is verdwaald`, '#FF8A7A');
         }
@@ -971,22 +997,27 @@
     const [x, y] = toC(e);
     ptr = { x, y, in: true };
     if (phase === 'attract') {
-      go('day');
-      return;
+      // idle: a '?' opens a short explanation; tapping elsewhere closes it
+      const i = tipAt(x, y);
+      if (i >= 0) {
+        tip = tip && tip.i === i ? null : { i, at: T };
+        return;
+      }
+      if (tip) {
+        tip = null;
+        return;
+      }
+      if (!TOUCH_FENCES) {
+        say('Leg een blok op het veld', 'Dan gaan de poorten open', 2.2);
+        return;
+      }
+      go('day'); // touch version: the first fence starts the festival
     }
-    if (phase === 'result' && phaseT > 1.5) {
-      go('day', passed() ? (L + 1) % LEVELS.length : L);
+    if (phase === 'end') {
+      if (phaseT > 2) go('attract');
       return;
     }
     if (phase !== 'day') return;
-    if (card) {
-      const ci = cardHit(x, y);
-      if (ci >= 0) {
-        choose(ci);
-        return;
-      }
-      if (ci === -2) return;
-    }
     if (!TOUCH_FENCES) return; // fences are the paper blocks; touching the field (e.g. while placing a block) does nothing
     if (e.button === 2) {
       const h = hitFence(x, y);
@@ -1006,7 +1037,7 @@
       sel = h.f;
       drag = { f: h.f, rot: !!h.rot, dx: x - h.f.x, dy: y - h.f.y };
     } else if (fences.length < MAX_FENCES && y > 150) {
-      const f = { x, y, hw: 70, hh: 12, a: 0, born: T };
+      const f = { x, y, hw: 70, hh: 12, a: 0, born: T, cs: caseNext++ % CASES.length };
       fences.push(f);
       sel = f;
       drag = { f, dx: 0, dy: 0 };
@@ -1079,56 +1110,64 @@
       }
     }
   }
+  // stuck: hardly moved for STUCK_S seconds -> disappears and comes in again at the entrance (does not count as lost)
+  function unstick() {
+    for (const walking of people) {
+      if (walking.auto || walking.st !== 'walk') continue;
+      if (!walking.anc || Math.hypot(walking.x - walking.anc[0], walking.y - walking.anc[1]) > 80)
+        walking.anc = [walking.x, walking.y, T];
+      else if (T - walking.anc[2] > STUCK_S) {
+        if (phase === 'day') pop(walking.x, walking.y, `${walking.name} zat vast`, C.sun);
+        Object.assign(walking, { x: GATE.x, y: GATE.y + 20, vx: 0, vy: 90, slideT: 0, bounceT: 0, hop: 0, anc: null, born: T });
+      }
+    }
+  }
   function update(dt) {
     T += dt;
     phaseT += dt;
     if (phase === 'attract' || phase === 'day' || phase === 'dusk')
       moveMovers(phase === 'dusk' ? dt * 0.5 : dt);
-    if (
-      phase !== 'attract' &&
-      T - lastInput > (window.CAM && CAM.wallList().length ? 90 : IDLE_S) &&
-      phase !== 'dusk'
-    )
-      go('attract'); // blocks on the table: wait longer
+    if (phase === 'day') {
+      if (!armed && lastInput > dayStart) {
+        armed = true; // activity in this day: from now on it counts
+        people = people.filter((q) => q.st !== 'walk');
+        spawnT = 0.6;
+      }
+      if (!armed && T - dayStart > WAIT_S) go('attract'); // nobody continued: back to idle, nothing more is booked
+      else if (armed && T - lastInput > DAY_IDLE_S) go('attract'); // player gone during the day
+    }
+    if (phase === 'end') {
+      stepPeople(dt);
+      if (phaseT > END_S()) go('attract');
+    }
     if (phase === 'attract') {
+      // idle = the real game (Vrijdag): real visitors from the entrance, stands, magnet and all. Nothing is counted:
+      // no meters, no points, no results, until a block is placed. Without fences they get lost, which invites to help.
+      if (tip && T - tip.at > 8) tip = null;
       spawnT -= dt;
       if (spawnT <= 0) {
-        spawn(true);
-        spawnT = 5;
+        spawn(false);
+        spawnT = NEXT_PAUSE + 1;
       }
+      unstick();
       stepPeople(dt);
     }
     if (phase === 'day') {
-      // stuck: hardly moved for STUCK_S seconds -> disappears and comes in again at the entrance (does not count as lost)
-      for (const walking of people) {
-        if (walking.auto || walking.st !== 'walk') continue;
-        if (!walking.anc || Math.hypot(walking.x - walking.anc[0], walking.y - walking.anc[1]) > 80)
-          walking.anc = [walking.x, walking.y, T];
-        else if (T - walking.anc[2] > STUCK_S) {
-          pop(walking.x, walking.y, `${walking.name} zat vast`, C.sun);
-          Object.assign(walking, { x: GATE.x, y: GATE.y + 20, vx: 0, vy: 90, slideT: 0, bounceT: 0, hop: 0, anc: null, born: T });
-          pop(GATE.x, GATE.y + 70, `${walking.name} komt opnieuw binnen`, '#7BD389');
-        }
-      }
+      unstick();
       const anyWalking = people.some((p) => !p.auto && p.st === 'walk');
-      if (stats.arrived >= LV.goal) {
-        // the day's visitors are on the podium: the day is won. No new visitors; now the choice
-        // (meters + an obstacle for the next day), then the result and the next day
-        if (!dayCardShown) {
-          if (!finishAt) finishAt = T + 1.2; // a moment to see the last visitor arrive on the podium
-          if (T >= finishAt && deck.length) {
-            card = { c: deck.pop(), t: 0 };
-            dayCardShown = true;
-            finishAt = 0;
-          }
-        } else if (card) {
-          card.t += dt;
-          if (card.t >= CARD_S) choose(1, true);
-        } else if (!finishAt) finishAt = T + 1.8; // time to read what the choice does
+      if (!armed) {
+        // waiting for activity: visitors keep walking (like the idle screen) but nothing is counted or sent
+        spawnT -= dt;
+        if (spawnT <= 0) {
+          spawn(false);
+          spawnT = NEXT_PAUSE + 1;
+        }
+      } else if (stats.fill[2] >= 1) {
+        // the day is complete as soon as ONE visitor went past all 3 stands and reached the finish
+        if (!finishAt) finishAt = T + 1.4;
         else if (T >= finishAt) finish();
-      } else if (stats.sent >= VISITORS) {
-        if (!anyWalking) finish(); // all visitors were sent but the goal was not reached: the day is played again
       } else {
+        // until then visitors keep coming, one every NEXT_PAUSE seconds
         // a new visitor every NEXT_PAUSE seconds, also while the previous one is still walking
         spawnT -= dt;
         if (spawnT <= 0 && phaseT > 1) {
@@ -1194,46 +1233,44 @@
       finish();
     }
   }
-  const meterAvg = () => Math.round((meters.sfeer + meters.veilig + meters.schoon + meters.crew) / 4);
+  const meterAvg = () => Math.round(METERS.reduce((a, [k]) => a + meters[k], 0) / METERS.length);
+  const END_S = () => (CTA === 'E' ? 25 : CTA === 'D' ? 18 : 14); // end screen: longer with the recap / QR code
   let lastResult = null;
   try {
     lastResult = JSON.parse(localStorage.getItem('fc_last') || 'null');
   } catch (e) {}
-  // Feedback after a day: goed / matig / kan beter, plus one tip about the weakest point.
-  // Kan beter: the goal was not reached. Goed: goal reached, at most 2 lost, at least half of the arrivals full
-  // (all three checkpoints) and the meters on average at least 50%. Otherwise: matig.
+  // Feedback after a day: how many visitors were needed before one went past all 3 stands to the finish.
+  // Goed: at most 4 · Matig: 5-8 · Kan beter: 9 or more (a perfect route still needs 3-4: visitors keep coming).
   function verdict(r) {
-    const vals = Object.values(r.meters || {}),
-      avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 50,
-      full = r.fill ? r.fill[2] : 0;
-    let tip;
-    if (r.arrived < r.goal) tip = `Haal minstens ${r.goal} bezoekers naar het podium om de dag te halen.`;
-    else if (r.lost > 2) tip = r.mag ? 'Houd bezoekers met je hekken weg bij de magneet.' : 'Minder bezoekers laten verdwalen: bouw een duidelijke route.';
-    else if (full * 2 < r.arrived) tip = 'Leid bezoekers langs alle drie de checkpoints: volle bezoekers leveren de meeste punten op.';
-    else if (avg < 50) tip = 'Let bij de meldingen beter op de meters.';
-    else tip = 'Sterke dag! Probeer nog meer bezoekers vol op het podium te krijgen.';
-    if (r.arrived < r.goal) return { k: 'beter', t: 'Kan beter', tip, col: C.red };
-    if (r.lost <= 2 && full * 2 >= r.arrived && avg >= 50) return { k: 'goed', t: 'Goed gedaan', tip, col: '#2E9E5B' };
-    return { k: 'matig', t: 'Matig', tip, col: '#D99A1E' };
+    const n = r.sent || 0;
+    if (n <= 4) return { k: 'goed', t: 'Goed gedaan', tip: `Gelukt met ${n} bezoeker${n > 1 ? 's' : ''}!`, col: '#2E9E5B' };
+    if (n <= 8) return { k: 'matig', t: 'Matig', tip: `Gelukt met ${n} bezoekers. Bouw je route eerst af, dan lukt het sneller.`, col: '#D99A1E' };
+    return { k: 'beter', t: 'Kan beter', tip: `Pas na ${n} bezoekers. Leid de route langs alle 3 stands voordat er veel bezoekers zijn.`, col: C.red };
   }
   function finish() {
-    stats.score = stats.pts + Math.round(meterAvg() / 2);
+    stats.score = stats.pts; // coins earned this day
     logDay();
     lastResult = {
       day: LV.name,
       score: stats.score,
+      sent: stats.sent,
       arrived: stats.arrived,
-      goal: LV.goal,
       lost: stats.lost,
       fill: [...stats.fill],
       mag: stats.mag,
-      meters: { ...meters },
-      made: made.map((m) => ({ ...m })),
     };
+    weekendSent += stats.sent;
+    dayLog.push({ day: LV.name, sent: stats.sent, vd: verdict(lastResult) });
     try {
       localStorage.setItem('fc_last', JSON.stringify(lastResult));
     } catch (e) {}
-    go('result');
+    weekendScore += stats.score;
+    dayStats = { ...stats, cpf: CPS.map((c) => c.flash > 0) }; // for tests (window.__fc.sim)
+    const vd = verdict(lastResult);
+    prevVerdict = `${LV.name}: ${vd.t}`;
+    // no screen in between: straight on to the next day; after Sunday the festival is done
+    if (L < LEVELS.length - 1) go('day', L + 1);
+    else go('end');
   }
   const CH_Y = [650, 750, 850];
   function choiceAt(x, y) {
@@ -1324,6 +1361,14 @@
     g.lineCap = 'round';
     g.lineJoin = 'round';
     // No sand path on the field: the light path confused the camera (it looks like a block).
+    for (const d of DARK) {
+      // power failure: a dark patch (dark is safe for the camera: a block on top stands out)
+      g.fillStyle = 'rgba(14,10,30,.62)';
+      g.beginPath();
+      g.ellipse(d.x, d.y, d.rx, d.ry, 0, 0, 7);
+      g.fill();
+      text('Stroomstoring', d.x, d.y + 2, 15, '#B6ABD3', 800);
+    }
     for (const m of MUD) {
       g.fillStyle = '#7A5A3A';
       g.beginPath();
@@ -1358,6 +1403,7 @@
     g.fillStyle = C.stageHi;
     g.fill();
     text('Hoofdpodium', STAGE.x + STAGE.w / 2, STAGE.y + 24, 19, '#fff', 800, 'center', STAGE.w - 36);
+    drawFlag(STAGE.x + STAGE.w - 34, STAGE.y - 8);
     for (const o of OBST) {
       g.save();
       g.translate(o.x, o.y);
@@ -1387,24 +1433,41 @@
     }
     // night spots, drawn small; at night only visible in the light
     for (const c of CPS) {
-      const lit = T - c.flash < 1.2; // checkpoint tile with its number; flashes when a visitor passes
-      g.fillStyle = lit ? 'rgba(255,201,60,.45)' : 'rgba(255,107,91,.22)';
-      rr(c.x - R_CP - 10, c.y - R_CP - 10, (R_CP + 10) * 2, (R_CP + 10) * 2, 14);
+      // a stand: dark tile with a border and name in the colour of its meter; lights up when a visitor passes.
+      // Dark tile, no salmon/white: the camera sees paper blocks as salmon and white, a block on top must stand out.
+      const lit = T - c.flash < 1.2,
+        M = MET[c.m],
+        S = c.r + 10;
+      // no coloured fill when lit: a bright square could be seen by the camera as a block. Only a thin ring expands.
+      g.fillStyle = 'rgba(24,16,48,.32)';
+      rr(c.x - S, c.y - S, S * 2, S * 2, 14);
       g.fill();
-      g.strokeStyle = lit ? C.sun : '#FF6B5B';
+      if (lit) {
+        const k = (T - c.flash) / 1.2;
+        g.strokeStyle = M.col;
+        g.globalAlpha = 1 - k;
+        g.lineWidth = 3;
+        rr(c.x - S - k * 22, c.y - S - k * 22, (S + k * 22) * 2, (S + k * 22) * 2, 14 + k * 8);
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+      g.strokeStyle = M.col;
       g.lineWidth = 4;
       g.setLineDash([10, 8]);
-      rr(c.x - R_CP - 10, c.y - R_CP - 10, (R_CP + 10) * 2, (R_CP + 10) * 2, 14);
+      rr(c.x - S, c.y - S, S * 2, S * 2, 14);
       g.stroke();
       g.setLineDash([]);
-      g.fillStyle = lit ? C.sun : '#FF6B5B';
+      g.fillStyle = M.col;
       g.beginPath();
-      g.arc(c.x, c.y, 22, 0, 7);
+      g.arc(c.x, c.y + 8, 16, 0, 7);
       g.fill();
-      text(String(c.k + 1), c.x, c.y + 1, 24, lit ? C.ink : '#fff', 800);
+      rr(c.x - S + 6, c.y - S + 6, S * 2 - 12, 26, 9);
+      g.fillStyle = M.col;
+      g.fill();
+      text(M.stand, c.x, c.y - S + 19, 15, c.m === 'veilig' ? C.ink : '#fff', 800, 'center', S * 2 - 18);
     }
     for (const m of MAGS) {
-      // range (dark disc, dashed edge) and a teal horseshoe; rings that shrink inwards show the pull.
+      // range (dark disc, dashed edge) and a teal horseshoe; rings that move outwards show the push.
       // Dark and not warm on purpose: a paper block on the magnet must stay lighter than the field around it and
       // must not share its (salmon/red) colour, otherwise the camera ignores it (was a light purple glow + red magnet).
       const rg = g.createRadialGradient(m.x, m.y, MAGNET.core, m.x, m.y, m.r);
@@ -1423,7 +1486,7 @@
       g.setLineDash([]);
       for (let i = 0; i < 3; i++) {
         const ph = (T / 1.6 + i / 3) % 1,
-          r = m.r - (m.r - MAGNET.core) * ph;
+          r = MAGNET.core + (m.r - MAGNET.core) * ph; // rings move outward: the magnet pushes visitors away
         g.strokeStyle = `rgba(24,16,48,${0.45 * Math.sin(ph * Math.PI)})`;
         g.lineWidth = 3;
         g.beginPath();
@@ -1450,13 +1513,77 @@
       g.fillRect(5.5, 6, 11, 7);
       g.restore();
     }
-    if (phase === 'night' || phase === 'result')
+    if (phase === 'night')
       for (const s of SPOTS) {
         g.fillStyle = s.clue ? '#3A2F22' : '#4A4A4A';
         g.beginPath();
         g.arc(s.x, s.y, 7, 0, 7);
         g.fill();
       }
+  }
+  // finish flag on a pole at the main stage: the goal of every visitor (checks in ink and pale yellow, not white)
+  function drawFlag(x, y) {
+    g.fillStyle = C.ink;
+    g.fillRect(x - 2, y - 62, 4, 64);
+    const w = 42,
+      h = 28,
+      n = 6,
+      m = 4,
+      wave = (i) => Math.sin(T * 4 + i * 0.9) * 2.5;
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < m; j++) {
+        g.fillStyle = (i + j) % 2 ? C.ink : C.light;
+        g.fillRect(x + 2 + (i * w) / n, y - 62 + (j * h) / m + wave(i), w / n + 0.5, h / m + 0.5);
+      }
+  }
+  // Idle screen: small '?' boxes on the elements; tapping one unfolds what that element is in the game
+  function tipList() {
+    const t = [
+      { x: GATE.x + 84, y: 118, t: 'Ingang', s: 'Hier komen de bezoekers binnen, één voor één.' },
+      { x: STAGE.x + STAGE.w - 8, y: STAGE.y - 74, t: 'Finish: het hoofdpodium', s: 'Breng genoeg bezoekers hierheen om de dag te halen.' },
+      ...CPS.map((c) => ({ x: c.x + c.r + 6, y: c.y - c.r - 6, t: `${MET[c.m].stand}`, s: `Een stand. Breng een bezoeker langs alle 3 de stands naar de finish. Elke bezoeker betaalt hier ${STAND_COINS} munten.` })),
+      ...MAGS.map((m) => ({ x: m.x - 30, y: m.y - 30, t: 'Magneet', s: 'Duwt bezoekers opzij en stuurt ze een andere kant op. Bouw er een route omheen.' })),
+      { x: OBST[0].x + OBST[0].hw - 4, y: OBST[0].y - OBST[0].hh - 4, t: 'Obstakel', s: 'Bezoekers botsen ertegen en lopen eromheen.' },
+      { x: W / 2 + 70, y: 62, t: 'Doel', s: 'Een dag is klaar als één bezoeker langs alle 3 stands naar de finish is gelopen. Hoe minder bezoekers je nodig hebt, hoe beter.' },
+      { x: W - 70, y: H - 120, t: TOUCH_FENCES ? 'Hekken' : 'Blokken', s: (TOUCH_FENCES ? 'Tik op het veld voor een hek.' : 'Leg een blok op het scherm: dat wordt een hek.') + ' Bezoekers ketsen erop af.' },
+    ];
+    return t;
+  }
+  function tipAt(x, y) {
+    const L0 = tipList();
+    for (let i = 0; i < L0.length; i++) if (Math.hypot(x - L0[i].x, y - L0[i].y) < 30 * UI) return i;
+    return -1;
+  }
+  function drawTips() {
+    const L0 = tipList();
+    L0.forEach((q, i) => {
+      const r = 15 * UI * (1 + 0.08 * Math.sin(T * 3 + i)),
+        on = tip && tip.i === i;
+      rr(q.x - r, q.y - r, r * 2, r * 2, 7);
+      g.fillStyle = on ? C.sun : 'rgba(43,30,74,.92)';
+      g.fill();
+      text('?', q.x, q.y + 1, 19, on ? C.ink : C.sun, 800);
+    });
+    if (!tip) return;
+    const q = L0[tip.i];
+    if (!q) return;
+    const bw = Math.min(W - 60, 380 * UI),
+      ls = lines(q.s, bw - 32, 17, 500),
+      lh = 17 * UI * 1.3,
+      bh = 24 * UI + 26 * UI + ls.length * lh + 14 * UI,
+      bx = Math.max(20, Math.min(W - bw - 20, q.x - bw / 2)),
+      by = q.y + 26 + bh < H - 20 ? q.y + 26 : q.y - 26 - bh;
+    const k = Math.min(1, (T - tip.at) / 0.18);
+    g.globalAlpha = k;
+    rr(bx, by, bw, bh, 16);
+    g.fillStyle = 'rgba(43,30,74,.96)';
+    g.fill();
+    g.strokeStyle = C.sun;
+    g.lineWidth = 2;
+    g.stroke();
+    text(q.t, bx + bw / 2, by + 14 * UI + 12 * UI, 21, C.sun, 800, 'center', bw - 30);
+    ls.forEach((l, j) => text(l, bx + bw / 2, by + 14 * UI + 26 * UI + lh * (j + 0.5), 17, C.paper, 500));
+    g.globalAlpha = 1;
   }
   function drawLights(on) {
     // festoon string lights along the top
@@ -1499,52 +1626,50 @@
     g.beginPath();
     g.ellipse(x, y + 9, 8, 3.5, 0, 0, 7);
     g.fill();
-    const st = p.auto ? 2 : fillOf(p),
-      grey = '#A9B0BC',
-      shrink = p.mag ? Math.max(0.2, 1 - p.magT / MAGNET.suck) : 1;
-    if (p.mag) {
-      g.save();
-      g.translate(x, y);
-      g.scale(shrink, shrink);
-      g.translate(-x, -y);
-      g.globalAlpha = shrink;
-    }
+    const st = p.auto ? 2 : fillOf(p);
     if (st === 2 && !p.auto) {
       g.fillStyle = 'rgba(255,201,74,.45)';
       g.beginPath();
       g.arc(x, y - 3 + bob, 15, 0, 7);
       g.fill();
-    } // vol: golden glow
-    g.fillStyle = st === 0 ? grey : p.col;
+    } // past all three stands: golden glow
+    g.fillStyle = p.col;
     rr(x - 7, y - 6 + bob, 14, 14, 5);
     g.fill();
-    if (st === 1) {
-      g.fillStyle = grey;
-      rr(x - 7, y - 6 + bob, 14, 7, { tl: 5, tr: 5, bl: 0, br: 0 });
-      g.fill();
-    } // halfvol: coloured up to the waist
     g.strokeStyle = 'rgba(43,30,74,.6)';
     g.lineWidth = 1.5;
     rr(x - 7, y - 6 + bob, 14, 14, 5);
     g.stroke();
-    g.fillStyle = st === 0 ? '#C9CED6' : '#F3C9A4';
+    g.fillStyle = '#F3C9A4';
     g.beginPath();
     g.arc(x, y - 11 + bob, 5.5, 0, 7);
     g.fill();
-    if (p.mag) {
-      g.restore();
-      g.globalAlpha = 1;
-    }
+    if (p.checkT > 0) text('✓', x + 14, y - 16, 18, '#7BD389', 800);
+    if (p.sparkT > 0)
+      for (let i = 0; i < 4; i++) {
+        const a = T * 6 + i * 1.6;
+        g.fillStyle = C.sun;
+        g.fillRect(x + Math.cos(a) * 14 - 2, y - 4 + Math.sin(a) * 14 - 2, 4, 4);
+      }
     if (big) {
       g.restore();
-      const lbl = p.name + ' ' + ['○', '◐', '●'][fillOf(p)];
+      // name label with one coloured dot per stand this visitor already visited
+      const lbl = p.name,
+        dots = CPS.filter((c) => p.taken.has(c.k));
       g.font = `700 ${14 * UI}px ${FONT}`;
-      const tw = g.measureText(lbl).width + 12 * UI,
+      const dw = dots.length ? dots.length * 12 * UI + 4 * UI : 0,
+        tw = g.measureText(lbl).width + 12 * UI + dw,
         th = 20 * UI;
       rr(x - tw / 2, y - 28 - th, tw, th, th / 2);
       g.fillStyle = 'rgba(43,30,74,.82)';
       g.fill();
-      text(lbl, x, y - 28 - th / 2, 14, C.paper, 700);
+      text(lbl, x - dw / 2, y - 28 - th / 2, 14, C.paper, 700);
+      dots.forEach((c, i) => {
+        g.fillStyle = MET[c.m].col;
+        g.beginPath();
+        g.arc(x + tw / 2 - dw + 4 * UI + i * 12 * UI + 4 * UI, y - 28 - th / 2, 4.5 * UI, 0, 7);
+        g.fill();
+      });
     }
     if (p.st === 'in' && Math.sin(T * 3 + p.ph) > 0.6) {
       g.strokeStyle = '#F3C9A4';
@@ -1555,6 +1680,28 @@
       g.moveTo(x + 6, y - 6);
       g.lineTo(x + 10, y - 18);
       g.stroke();
+    }
+  }
+  // the case name next to each paper block (on the block itself it would be under the paper)
+  function drawCaseTags() {
+    if (!window.CAM || !showCaseName()) return; // version A: no cases
+    for (const w of CAM.wallList()) {
+      const c = CASES[caseFor(w)];
+      let nx = -Math.sin(w.ar),
+        ny = Math.cos(w.ar);
+      if (ny > 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const d = w.hh + 20,
+        tx = w.x + nx * d,
+        ty = w.y + ny * d;
+      g.font = `800 ${13 * UI}px ${FONT}`;
+      const tw = g.measureText(c.n).width + 16 * UI;
+      rr(tx - tw / 2, ty - 11 * UI, tw, 22 * UI, 11 * UI);
+      g.fillStyle = 'rgba(43,30,74,.9)';
+      g.fill();
+      text(c.n, tx, ty + 1, 13, C.sun, 800);
     }
   }
   function drawFences() {
@@ -1570,10 +1717,7 @@
       g.fillStyle = f.out ? C.red : C.fence;
       rr(-f.hw, -f.hh, f.hw * 2, f.hh * 2, 6);
       g.fill();
-      g.fillStyle = 'rgba(255,255,255,.55)';
-      for (let x = -f.hw + 14; x < f.hw - 6; x += 26) {
-        g.fillRect(x, -f.hh, 10, f.hh * 2);
-      }
+      if (f.cs != null && showCaseName()) text(CASES[f.cs].n, 0, 1, 13, C.ink, 800, 'center', f.hw * 2 - 10);
       g.restore();
       if (f === sel && !f.out) {
         const [hx, hy] = handle(f);
@@ -1602,80 +1746,36 @@
       }
     }
   }
-  function drawMeters() {
-    rr(16, 62, W - 32, 30, 12);
-    g.fillStyle = 'rgba(43,30,74,.78)';
+  // a festival coin, drawn (no emoji: not every computer has the coin emoji); yellow, not white or grey (camera)
+  function drawCoin(x, y, r = 10) {
+    g.fillStyle = '#C98A12';
+    g.beginPath();
+    g.arc(x, y, r, 0, 7);
     g.fill();
-    METERS.forEach(([k, ic], i) => {
-      const x0 = 28 + i * 188,
-        v = meters[k] / 100;
-      text(ic, x0 + 12, 78, 17, '#fff', 700);
-      rr(x0 + 28, 72, 140, 12, 6);
-      g.fillStyle = 'rgba(255,255,255,.18)';
-      g.fill();
-      if (v > 0) {
-        rr(x0 + 28, 72, 140 * v, 12, 6);
-        g.fillStyle = v < 0.25 ? C.red : v < 0.5 ? C.sun : '#7BD389';
-        g.fill();
-      }
-    });
-  }
-  function drawCard() {
-    if (!card || phase !== 'day') return;
-    const c = card.c,
-      w = W / 2 - 74,
-      top = 100;
-    const th = 26 * UI * 1.25,
-      ols = c.o.map((o) => lines(o.l, w - 24, 20, 800)),
-      llh = 20 * UI * 1.2,
-      tagh = 17 * UI * 1.3;
-    const optTop = top + 14 * UI + th + 8 * UI,
-      optH = 12 * UI + Math.max(...ols.map((l) => l.length)) * llh + 6 * UI + tagh + 12 * UI,
-      barY = optTop + optH + 12 * UI,
-      foot = CTA === 'D' ? 30 * UI : 0, // version D: the Studios message woven into the notification
-      bottom = barY + 10 + 14 * UI + foot;
-    card.geo = { top, optTop, optH, bottom };
-    g.fillStyle = 'rgba(0,0,0,.25)';
-    rr(54, top + 6, W - 100, bottom - top, 20);
+    g.fillStyle = C.sun;
+    g.beginPath();
+    g.arc(x, y, r * 0.78, 0, 7);
     g.fill();
-    rr(50, top, W - 100, bottom - top, 20);
-    g.fillStyle = '#2B1E4A';
-    g.fill(); // dark: the camera must not see the card as a white block
-    text('📣 ' + c.t, W / 2, top + 14 * UI + th / 2, 26, C.sun, 800, 'center', W - 140);
-    c.o.forEach((o, i) => {
-      const x = i ? W / 2 + 8 : 66;
-      rr(x, optTop, w, optH, 14);
-      g.fillStyle = i ? '#6B4FB0' : C.stageHi;
-      g.fill();
-      ols[i].forEach((l, j) =>
-        text(l, x + w / 2, optTop + 12 * UI + llh * (j + 0.5), 20, '#fff', 800, 'center', w - 16),
-      );
-      const tags =
-        Object.entries(o.fx)
-          .map(([k, v]) => `${METERS.find((m) => m[0] === k)[1]}${v > 0 ? '+' : ''}${v}`)
-          .join('  ') + (o.mod ? '  🗺️' : '');
-      text(tags, x + w / 2, optTop + optH - 12 * UI - tagh / 2, 17, '#fff', 700, 'center', w - 16);
-    });
-    const left = 1 - card.t / CARD_S;
-    rr(66, barY, W - 132, 10, 5);
-    g.fillStyle = 'rgba(255,255,255,.2)';
-    g.fill();
-    rr(66, barY, (W - 132) * left, 10, 5);
-    g.fillStyle = left < 0.3 ? C.red : C.teal;
-    g.fill();
-    if (foot) text('Zo oefenen teams bij Enversed Studios: kiezen onder druk', W / 2, barY + 10 + 10 * UI + foot / 2, 16, '#B6ABD3', 600, 'center', W - 150);
+    text('F', x, y + 0.5, r * 1.1, '#9A6A0C', 800);
   }
   function drawHud() {
     rr(16, 14, W - 32, 44, 14);
     g.fillStyle = 'rgba(43,30,74,.86)';
     g.fill();
-    drawMeters();
-    if (phase === 'day' || phase === 'dusk') {
+    if (phase === 'attract') {
+      text(`☀ ${LV.name}`, 36, 37, 20, C.paper, 800, 'left');
+      text('Wie helpt de crew?', W - 36, 37, 18, C.sun, 800, 'right', 300);
+    }
+    if (phase === 'day' && !armed) {
+      text(`☀ ${LV.name}`, 36, 37, 20, C.paper, 800, 'left');
+      const left = Math.max(0, Math.ceil(WAIT_S - (T - dayStart)));
+      text(TOUCH_FENCES ? `Tik om verder te spelen · ${left} s` : `Verleg een blok om verder te spelen · ${left} s`, W - 36, 37, 18, C.sun, 800, 'right', 520);
+    } else if (phase === 'day' || phase === 'dusk') {
       text(
         phase === 'day'
           ? UI > 1.2
-            ? `☀ ${LV.name} ${Math.max(1, stats.sent)}/${VISITORS}`
-            : `☀ ${LV.name}  bezoeker ${Math.max(1, stats.sent)}/${VISITORS}`
+            ? `☀ ${LV.name} ${Math.max(1, stats.sent)}`
+            : `☀ ${LV.name}  bezoeker ${Math.max(1, stats.sent)}`
           : `☀ ${LV.name} voorbij`,
         36,
         37,
@@ -1684,16 +1784,19 @@
         800,
         'left',
       );
-      text(
-        `Podium ${stats.arrived}/${LV.goal}`,
-        W / 2 + 30,
-        37,
-        20,
-        stats.arrived >= LV.goal ? '#7BD389' : C.sun,
-        800,
-        'center',
-        200,
-      );
+      // goal: one visitor past all 3 stands to the finish; the dots show the best walker so far
+      const best = people.filter((q) => !q.auto && q.st === 'walk').reduce((a, q) => Math.max(a, q.taken.size), 0),
+        done = stats.fill[2] >= 1;
+      text('Doel', W / 2 - 82, 37, 18, C.paper, 700, 'right');
+      CPS.forEach((c, i) => {
+        g.fillStyle = done || i < best ? MET[c.m].col : 'rgba(255,255,255,.2)';
+        g.beginPath();
+        g.arc(W / 2 - 64 + i * 20, 37, 7, 0, 7);
+        g.fill();
+      });
+      text('→ 🏁', W / 2 + 4, 37, 18, done ? '#7BD389' : C.sun, 800, 'left');
+      drawCoin(W / 2 + 100, 36, 11);
+      text(`${coins}`, W / 2 + 118, 37, 20, C.sun, 800, 'left', 90);
       text(
         !TOUCH_FENCES ? `Blokken ${window.CAM ? CAM.wallList().length : 0}` : `Hekken ${MAX_FENCES - fences.length}/${MAX_FENCES}`,
         W - 36,
@@ -1724,7 +1827,7 @@
       g.fill();
       text(
         !TOUCH_FENCES
-          ? 'Leg blokken neer: dat zijn je hekken'
+          ? 'Leid bezoekers met je blokken langs de stands naar de finish'
           : TOUCH
             ? 'Tik: hek · sleep: verplaatsen · ⟳: draaien · ✕: weg'
             : 'Klik: hek · sleep: verplaatsen · ⟳/scroll: draaien · ✕: weg',
@@ -1807,9 +1910,9 @@
       const y = CH_Y[i],
         on = hold.key === 'c' + i;
       rr(96, y - 42, W - 192, 84, 16);
-      g.fillStyle = on ? 'rgba(255,231,168,.95)' : 'rgba(255,246,226,.9)';
+      g.fillStyle = on ? C.sun : '#3A2F5E'; // dark, not cream: the camera must not see the answers as white blocks
       g.fill();
-      wrap(CHOICES[i].t, W / 2, y - (CHOICES[i].t.length > 34 ? 12 : 0), W - 260, 24, C.ink, 700);
+      wrap(CHOICES[i].t, W / 2, y - (CHOICES[i].t.length > 34 ? 12 : 0), W - 260, 24, on ? C.ink : C.paper, 700);
       if (on && hold.t > 0) {
         g.strokeStyle = C.stageHi;
         g.lineWidth = 6;
@@ -1841,119 +1944,126 @@
     g.globalAlpha = 1;
   }
   function drawAttract() {
-    drawLights(true);
-    const y = 470 + Math.sin(T * 1.6) * 6,
-      k = UI,
-      bw = Math.min(W - 120, 340 * k),
-      cta = TOUCH ? 'Tik om te starten' : 'Tik of leg een blok om te starten';
-    rr(60, y - 120 * k, W - 120, (230 + 10) * k, 28);
-    g.fillStyle = 'rgba(43,30,74,.9)';
+    // idle: no title screen, the game itself. Only a hint at the bottom and the '?' tips.
+    const k = 0.75 + 0.25 * Math.sin(T * 2.4);
+    rr(60, H - 74, W - 120, 50, 14);
+    g.fillStyle = 'rgba(43,30,74,.88)';
     g.fill();
-    text('Festivalcrew', W / 2, y - 62 * k, (72 / k) * 1.05, C.sun, 800);
-    text('Runt jij vandaag het festival?', W / 2, y + 2 * k, 26, C.paper, 600);
-    rr(W / 2 - bw / 2, y + 36 * k, bw, 50 * k, 25 * k);
-    g.fillStyle = C.stageHi;
-    g.fill();
-    text(cta, W / 2, y + 61 * k, 22, '#fff', 800);
+    g.globalAlpha = k;
+    text(
+      TOUCH_FENCES ? 'Tik op het veld en help de bezoekers naar de finish 🏁' : 'Leg een blok en help de bezoekers naar de finish 🏁',
+      W / 2,
+      H - 49,
+      18,
+      C.sun,
+      800,
+      'center',
+      W - 150,
+    );
+    g.globalAlpha = 1;
+    drawTips();
   }
-  const passed = () => stats.arrived >= LV.goal;
-  const nextLabel = () =>
-    passed()
-      ? L < LEVELS.length - 1
-        ? `Door naar ${LEVELS[L + 1].name}`
-        : 'Opnieuw vanaf vrijdag'
-      : `${LV.name} opnieuw`;
-  function drawResult() {
+  // End of the weekend (after Sunday): the festival is built. Short summary + the call-to-action, then idle again.
+  // Festival levels by how many visitors you needed in the whole weekend (fewer = better): the 'range' of what you built
+  const TIERS = [
+    [0, 'Topfestival'],
+    [13, 'Groot festival'], // Topfestival: every day 'goed' (at most 4 visitors a day)
+    [19, 'Stadsfestival'],
+    [25, 'Dorpsfeest'],
+    [33, 'Buurtfeestje'],
+  ];
+  const TIER_MAX = 40;
+  const tierOf = (n) => TIERS.reduce((a, t, i) => (n >= t[0] ? i : a), 0);
+  function drawEnd() {
     g.fillStyle = 'rgba(18,14,31,.55)';
     g.fillRect(0, 0, W, H);
-    const x = 70,
-      w = W - 140,
-      hasCta = CTA !== 'A',
-      ctaH = CTA === 'C' || CTA === 'E' ? 250 : 170,
-      y = hasCta ? 230 - ctaH / 2 : 240;
-    rr(x, y, w, 690 + (hasCta ? ctaH : 0), 26);
-    g.fillStyle = C.paper;
+    const x = 60,
+      w = W - 120,
+      recap = showCaseRecap(),
+      hasCta = CTA === 'E',
+      ctaH = 210,
+      bh = 300 + (recap ? 236 : 0) + (hasCta ? ctaH + 24 : 96),
+      y = Math.max(100, (H - bh) / 2);
+    rr(x, y, w, bh, 26);
+    g.fillStyle = '#2B1E4A'; // dark: the camera must not see the card as a big white block
     g.fill();
-    text(`${LV.name} voorbij`, W / 2, y + 60, 46, C.ink, 800, 'center', w - 60);
-    text(`${stats.score} punten`, W / 2, y + 112, 34, C.stageHi, 800);
-    const vd = verdict(lastResult || { ...stats, goal: LV.goal, meters });
-    rr(W / 2 - 110, y + 140, 220, 40, 20);
-    g.fillStyle = vd.col;
-    g.fill();
-    text(vd.t, W / 2, y + 160, 22, '#fff', 800, 'center', 200);
-    text(vd.tip, W / 2, y + 204, 18, C.ink, 500, 'center', w - 70);
-    const DY = 60;
-    const rows = [
-      [`Bezoekers op het podium`, `${stats.arrived} van ${LV.goal}`],
-      [`Vol · halfvol · leeg`, `${stats.fill[2]} · ${stats.fill[1]} · ${stats.fill[0]}`],
-      [`Verdwaald`, `${stats.lost}`],
-      [`Festivalmeters`, `${meterAvg()}%`],
-    ];
-    rows.forEach(([a, b], i) => {
-      const yy = y + 190 + DY + i * 50;
-      text(a, x + 50, yy, 24, C.ink, 600, 'left', (w - 100) * 0.66);
-      text(b, x + w - 50, yy, 24, C.ink, 800, 'right', (w - 100) * 0.3);
-      g.fillStyle = 'rgba(43,30,74,.12)';
-      g.fillRect(x + 50, yy + 28, w - 100, 2);
+    const ti = tierOf(weekendSent);
+    text('Het festival staat!', W / 2, y + 48, 40, C.sun, 800, 'center', w - 60);
+    text(`${weekendSent} bezoekers nodig · ${TIERS[ti][1]}`, W / 2, y + 94, 26, C.paper, 800, 'center', w - 120);
+    // the range: five festival levels on one bar, with your spot marked
+    const bx = x + 40,
+      bw = w - 80,
+      by = y + 150,
+      seg = (c) => bx + bw * Math.min(1, c / TIER_MAX);
+    TIERS.forEach(([from, name], i) => {
+      const x0 = seg(from),
+        x1 = i + 1 < TIERS.length ? seg(TIERS[i + 1][0]) : bx + bw,
+        reached = i <= ti;
+      g.fillStyle = reached ? (i === ti ? C.sun : '#8A7A3A') : 'rgba(255,255,255,.12)';
+      g.fillRect(x0 + 1, by - 8, x1 - x0 - 2, 16);
+      text(name, (x0 + x1) / 2, by + 26, 13, i === ti ? C.sun : reached ? C.paper : '#8F84AD', i === ti ? 800 : 600, 'center', x1 - x0 - 4);
+      text(String(from), x0 + 2, by - 20, 12, '#8F84AD', 600, 'left');
     });
-    text('Jouw keuzes', W / 2, y + 392 + DY, 22, C.ink, 800);
-    made
-      .slice(0, 4)
-      .forEach((m, i) =>
-        text(
-          `${m.t}: ${m.late ? 'te laat' : m.l.toLowerCase()}`,
-          W / 2,
-          y + 426 + DY + i * 28 * Math.min(UI, 1.25),
-          18,
-          m.late ? C.red : C.ink,
-          500,
-          'center',
-          w - 60,
-        ),
-      );
-    const by = y + 556 + DY + (hasCta ? ctaH : 0);
-    if (hasCta) drawCta(x + 30, y + 548 + DY, w - 60, ctaH - 16);
-    if (phaseT > 1.5) {
-      rr(W / 2 - 150, by, 300, 48, 24);
-      g.fillStyle = C.teal;
-      g.fill();
-      text(nextLabel(), W / 2, by + 24, 22, '#fff', 800, 'center', 280);
+    const mx = seg(weekendSent);
+    g.fillStyle = C.stageHi;
+    g.beginPath();
+    g.moveTo(mx, by - 12);
+    g.lineTo(mx - 9, by - 26);
+    g.lineTo(mx + 9, by - 26);
+    g.closePath();
+    g.fill();
+    // versions D and E: a look back at the cases your fences were (the ones you used first)
+    const ly = y + 212;
+    if (recap) {
+      text('Jouw hekken waren echte cases van Enversed Studios', W / 2, ly, 20, C.sun, 800, 'center', w - 60);
+      const shown = [...usedCases];
+      for (const k of CASES.keys()) if (!shown.includes(k)) shown.push(k);
+      shown.slice(0, 4).forEach((k, i) => {
+        const yy = ly + 32 + i * 46,
+          c = CASES[k];
+        text(`${c.n} · ${c.w}`, x + 50, yy, 18, usedCases.has(k) ? C.paper : '#B6ABD3', 800, 'left', w - 100);
+        text(c.r, x + 50, yy + 20, 15, '#D9D0F0', 500, 'left', w - 100);
+      });
     }
+    // per day: visitors needed and the verdict; and the coins earned
+    const my = recap ? ly + 32 + 4 * 46 + 14 : y + 226;
+    dayLog.forEach((d, i) => {
+      const cx = x + 40 + i * ((w - 80) / 3),
+        cw = (w - 80) / 3 - 12;
+      text(d.day, cx + cw / 2, my - 6, 16, C.paper, 700, 'center', cw);
+      text(`${d.sent} bezoeker${d.sent > 1 ? 's' : ''} · ${d.vd.t}`, cx + cw / 2, my + 18, 14, d.vd.col === C.red ? '#FF8A7A' : d.vd.k === 'goed' ? '#7BD389' : C.sun, 700, 'center', cw);
+    });
+    const ct = `${earned} festivalmunten verdiend`;
+    g.font = `700 ${16 * UI}px ${FONT}`;
+    drawCoin(W / 2 - g.measureText(ct).width / 2 - 10, my + 48, 9);
+    text(ct, W / 2 + 6, my + 48, 16, '#D9D0F0', 700, 'center', w - 100);
+    if (hasCta) drawCta(x + 30, my + 74, w - 60, ctaH - 16);
+    const left = Math.max(0, Math.ceil(END_S() - phaseT));
+    text(`Over ${left} s gaan de poorten weer open`, W / 2, y + bh - 30, 17, '#B6ABD3', 600, 'center', w - 60);
   }
 
-  // The call-to-action block on the result screen, per version
+  // Version E: a QR code to the cases of Enversed Studios on the end screen
   function drawCta(x, y, w, h) {
     rr(x, y, w, h, 18);
-    g.fillStyle = '#2B1E4A';
+    g.fillStyle = '#3A2F5E';
     g.fill();
-    const para = (t, ty, size, col, maxw) => lines(t, maxw, size, 500).forEach((l, i) => text(l, x + 24 + maxw / 2, ty + i * size * UI * 1.3, size, col, 500, 'center', maxw));
-    if (CTA === 'B' || CTA === 'D') {
-      text(CTA === 'B' ? 'Dit was meer dan een spel' : 'Je speelde net een crew-training', x + w / 2, y + 34, 24, C.sun, 800, 'center', w - 40);
-      para('Je nam beslissingen onder tijdsdruk, met gevolgen voor je hele crew. Enversed Studios maakt games en VR-trainingen waarmee organisaties precies dit oefenen.', y + 74, 18, '#F4EEFF', w - 48);
-      return;
-    }
-    const qs = h - 36, qx = x + w - qs - 18, tw = w - qs - 60;
-    const tx = (t, ty, size, col, wt = 500) => lines(t, tw, size, wt).forEach((l, i) => text(l, x + 24 + tw / 2, ty + i * size * UI * 1.3, size, col, wt, 'center', tw));
-    if (CTA === 'C') {
-      tx('Benieuwd hoe organisaties met games trainen?', y + 40, 22, C.sun, 800);
-      tx('Scan de code en ontdek Enversed Studios.', y + 120, 18, '#F4EEFF');
-      if (!drawQR(ctaLink(), qx, y + 18, qs)) tx(CTA_URL, y + 180, 15, '#B6ABD3');
-    } else if (CTA === 'E') {
-      const [name, line] = PROFILES[profileOf(meters)];
-      tx('Jouw crewprofiel', y + 30, 17, '#B6ABD3', 700);
-      tx(name, y + 64, 28, C.sun, 800);
-      tx(line, y + 104, 17, '#F4EEFF');
-      tx('Enversed Studios maakt trainingen die zulke keuzes oefenen. Scan en neem je profiel mee.', y + 160, 16, '#F4EEFF');
-      if (!drawQR(ctaLink('&profiel=' + profileOf(meters)), qx, y + 18, qs)) tx(CTA_URL, y + 220, 14, '#B6ABD3');
-    }
+    const qs = h - 36,
+      qx = x + w - qs - 18,
+      tw = w - qs - 60;
+    const tx = (t, ty, size, col, wt = 500) =>
+      lines(t, tw, size, wt).forEach((l, i) => text(l, x + 24 + tw / 2, ty + i * size * UI * 1.3, size, col, wt, 'center', tw));
+    tx('Benieuwd naar de echte cases?', y + 40, 22, C.sun, 800);
+    tx('Scan de code en bekijk wat Enversed Studios voor Sendcloud, Alpheios, Windpark Krammer en Midpoint Brabant maakte.', y + 92, 16, '#F4EEFF');
+    if (!drawQR(ctaLink(), qx, y + 18, qs)) tx(CTA_URL, y + 170, 14, '#B6ABD3');
   }
 
   function frame() {
     g.clearRect(0, 0, W, H);
     drawTerrain();
-    if (phase !== 'attract') drawLights(phase === 'day' || phase === 'result');
+    drawLights(phase !== 'dusk' && phase !== 'night');
     for (const p of people) drawPerson(p);
     drawFences();
+    drawCaseTags();
     let calibrating = false;
     if (window.CAM) {
       const cl = camLayer.getContext('2d');
@@ -1969,11 +2079,10 @@
       drawSpotsLit();
       drawChoices();
     }
+    if (phase !== 'end') drawHud();
     if (phase === 'attract') drawAttract();
-    if (phase !== 'attract' && phase !== 'result') drawHud();
-    drawCard();
-    if (phase === 'result') drawResult();
-    for (const q of pops) {
+    if (phase === 'end') drawEnd();
+    for (const q of phase === 'end' ? [] : pops) {
       const a = T - q.at;
       if (a > 1.8) continue;
       g.globalAlpha = Math.min(1, (1.8 - a) / 0.4);
@@ -2004,42 +2113,32 @@
   const esc = (t) =>
     String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   function uitlegHTML() {
-    return `<h2>Zo werkt het</h2>
-  <ol><li>Bezoekers komen één voor één binnen bij de ingang. Leid ze naar het <b>hoofdpodium</b>.</li>
-  <li>Leid ze onderweg langs de drie <b>checkpoints</b>. Elk checkpoint vult een bezoeker verder: leeg (grijs) → halfvol → vol (goud). Een volle bezoeker op het podium levert 20 punten op, een halfvolle 5 en een lege 1.</li>
-  <li>Pas op voor <b>magneten</b> 🧲: ze trekken bezoekers naar zich toe. Komt iemand te dichtbij, dan wordt hij gegrepen en telt hij als verdwaald.</li>
-  <li>${TOUCH_FENCES ? 'Tik op het veld voor een <b>hek</b>' : 'Leg <b>blokken</b> (wit papier of de grijze staaf) neer als hekken'}: bezoekers botsen ertegen en ketsen af. Wie 10 seconden vastzit, komt opnieuw binnen.</li>
-  <li>Staan genoeg bezoekers op het podium, dan is de dag gehaald en verschijnt een <b>melding</b> met twee keuzes. Kies binnen 9 seconden: je keuze verandert de meters en zet vaak een obstakel op het terrein van de volgende dag.</li>
-  <li>Een dag heeft 10 bezoekers. Haal het doel om door te gaan: vrijdag 4, zaterdag 4, zondag 6 bezoekers op het podium.</li></ol>
-  <h3>Bediening</h3>
-  ${TOUCH_FENCES ? `<ul><li><b>Hekken:</b> tik op het veld voor een hek, sleep om te verplaatsen, ⟳ om te draaien en ✕ om het hek weg te halen. Je hebt er per dag maar een paar.</li>
-  <li><b>Meldingen:</b> tik op je keuze voordat de tijdbalk leeg is.</li></ul>` : `<ul><li><b>Blokken:</b> leg wit papier of de grijze staaf op het scherm, dat zijn je hekken. Verschuif of draai ze met de hand; haal ze weg om een hek weg te halen.</li>
-  <li><b>Tikken:</b> alleen om bij een melding te kiezen en om het spel te starten.</li></ul>`}
-  <h3>De vier meters</h3>
-  <p>Onder de bovenbalk staan vier balken. Ze beginnen elke dag halfvol (50%). Probeer ze zo vol mogelijk te houden: hoe voller, hoe meer punten je aan het eind van de dag krijgt.</p>
-  <ul><li><b>🎉 Sfeer:</b> hebben de bezoekers het naar hun zin? Stijgt door extra service, zoals een extra bar of extra lampen bij de lichtshow. Daalt als je een rij laat staan, een foodtruck sluit of iets kapot laat.</li>
-  <li><b>🦺 Veiligheid:</b> is het festival veilig? Stijgt als je beveiliging inzet bij drukte voor het podium. Daalt als je de drukte laat gaan.</li>
-  <li><b>🧹 Netheid:</b> is het terrein schoon? Stijgt door rijplaten bij regen of extra dixi’s. Daalt als je een regenbui negeert of toiletten op slot zet.</li>
-  <li><b>⚡ Crew:</b> hoeveel energie heeft je crew nog? Bijna elke oplossing kost crew, zoals extra beveiliging of een extra bar. Een golfkar voor de bevoorrading spaart je crew juist; alles laten sjouwen put ze uit.</li></ul>
-  <p>Bij elke keuze zie je vooraf wat hij met de meters doet, bijvoorbeeld 🎉+6 ⚡−6. Een 🗺️ betekent dat de keuze ook het terrein verandert. De kleur van een balk laat zien hoe het ervoor staat: groen is goed, geel is matig en rood (onder 25%) betekent dat je moet ingrijpen.</p>
-  <p>Het lastige is dat je niet alles tegelijk vol houdt. Een keuze die de sfeer verhoogt, kost vaak crew, en wie niets doet, spaart de crew maar laat een andere balk zakken. Kies dus per melding wat op dat moment het belangrijkst is.</p>
+    const stands = METERS.map(([, , col, st]) => `<li><b style="color:${col}">${st}</b></li>`).join('');
+    return `<h2>Jij bent de crewleider</h2>
+  <p>Het festival moet nog opgebouwd worden. In drie dagen (vrijdag, zaterdag, zondag) komen er bezoekers binnen bij de <b>ingang</b>.
+  ${TOUCH_FENCES ? 'Tik op het veld voor een <b>hek</b>' : 'Leg <b>blokken</b> op het scherm: dat zijn je hekken'}. Bezoekers ketsen erop af,
+  zo bouw je een route.</p>
+  <ol><li>Een dag is klaar zodra <b>één bezoeker</b> langs alle 3 de <b>stands</b> naar de <b>finish</b> 🏁 bij het hoofdpodium is gelopen. Hoe minder bezoekers je daarvoor nodig hebt, hoe beter.</li>
+  <li>Elke bezoeker betaalt ${STAND_COINS} <b>festivalmunten</b> bij een stand en ${STAGE_COINS} bij de finish.</li>
+  <li>Een <b>magneet</b> duwt bezoekers opzij en stuurt ze een andere kant op. Bouw er een route omheen.</li>
+  <li>Na elke dag gaat het spel meteen door met de volgende dag. Elke dag komt er één probleem bij, bij de stand waar de minste bezoekers kwamen: modder (Schoonmaak), een sterkere magneet (EHBO), een stroomstoring (Stroomkast) of een rij (Bar).</li>
+  <li>Aan het begin van zaterdag en zondag investeert het festival zelf: met ${UPGRADE_COST} munten in kas wordt de minst bezochte stand van die dag uitgebreid (groter, dus makkelijker te halen).</li></ol>
+  <h3>De stands</h3><ul>${stands}</ul>
+  <p>Na zondag zie je hoeveel bezoekers je het hele weekend nodig had: van Topfestival (weinig) tot Buurtfeestje (veel).</p>
   <button class="go" data-go="spelen">Spelen</button>`;
   }
   function resultHTML() {
     const r = lastResult;
     if (!r)
       return `<h2>Nog geen resultaat</h2><p>Speel eerst een festivaldag; daarna zie je hier hoe het ging.</p><button class="go" data-go="spelen">Spelen</button>`;
-    const bar = (k, ic, n) =>
-      `<div class="row"><span>${ic} ${n}</span><b>${r.meters[k]}%</b></div><div class="bar"><i style="width:${r.meters[k]}%"></i></div>`;
     const vd = verdict(r);
-    return `<h2>${esc(r.day)}</h2><div class="big">${r.score} punten</div>
+    return `<h2>${esc(r.day)}</h2><div class="big">${r.score} festivalmunten</div>
   <p class="verdict ${vd.k}">${vd.t}</p><p class="tip">${esc(vd.tip)}</p>
-  <div class="row"><span>Bezoekers op het podium</span><b>${r.arrived} van ${r.goal}</b></div>
-  ${r.fill ? `<div class="row"><span>Vol · halfvol · leeg</span><b>${r.fill[2]} · ${r.fill[1]} · ${r.fill[0]}</b></div>` : ''}
-  <div class="row"><span>Verdwaald</span><b>${r.lost}${r.mag ? ` (${r.mag} door een magneet)` : ''}</b></div>
-  <h3>Festivalmeters</h3>${bar('sfeer', '🎉', 'Sfeer')}${bar('veilig', '🦺', 'Veiligheid')}${bar('schoon', '🧹', 'Netheid')}${bar('crew', '⚡', 'Crew')}
-  <h3>Jouw keuzes</h3>${r.made.length ? '<ul>' + r.made.map((m) => `<li>${esc(m.t)}: ${m.late ? 'te laat' : esc(m.l.toLowerCase())}</li>`).join('') + '</ul>' : '<p>Geen meldingen gehad.</p>'}
-  ${CTA !== 'A' ? `<h3>${CTA === 'E' ? 'Jouw crewprofiel: ' + PROFILES[profileOf(r.meters)][0] : 'Enversed Studios'}</h3><p>Enversed Studios maakt games en VR-trainingen waarmee organisaties oefenen met beslissen onder tijdsdruk.</p>` : ''}
+  <div class="row"><span>Bezoekers nodig</span><b>${r.sent ?? '–'}</b></div>
+  <div class="row"><span>Bij de finish</span><b>${r.arrived}</b></div>
+  <div class="row"><span>Verdwaald</span><b>${r.lost}</b></div>
+  ${r.mag ? `<div class="row"><span>Omgeleid door een magneet</span><b>${r.mag}</b></div>` : ''}
+  ${showCaseRecap() ? `<h3>Jouw hekken waren echte cases van Enversed Studios</h3><ul>${CASES.map((c) => `<li><b>${esc(c.n)}</b> (${esc(c.w)}): ${esc(c.r)}</li>`).join('')}</ul>` : ''}
   <button class="go" data-go="spelen">Verder spelen</button>`;
   }
   function showTab(t) {
@@ -2090,32 +2189,46 @@
       meters,
       cause,
       made,
-      card: card && card.c.t,
+      card: null,
       obst: OBST.map((o) => o.n),
       mud: MUD.length,
       fences: MAX_FENCES,
       choices: CHOICES.map((c) => c.t),
       spots: SPOTS.map((s) => s.t),
     }),
-    choose: (i) => choose(i),
     step: (dt) => update(dt),
-    sim: (li, fs, secs = 240) => {
+    // test: play day li with these fences until that day is over; returns its stats (cpf: which stands were reached)
+    sim: (li, fs, secs = 240, mt = null) => {
+      go('attract');
+      testMeters = mt;
       go('day', li);
+      testMeters = null;
       for (const [x, y, a] of fs) fences.push({ x, y, a, hw: 70, hh: 12, born: 0 });
-      for (let k = 0; k < secs * 60; k++) {
+      dayStats = null;
+      for (let k = 0; k < secs * 60 && !dayStats; k++) {
         lastInput = T;
         update(1 / 60);
-        if (phase !== 'day') break;
       }
-      const r = { ...stats };
+      const r = dayStats || { ...stats, cpf: CPS.map((c) => c.flash > 0) };
       go('attract');
       return r;
+    },
+    cfg: (li, o) => Object.assign(LEVELS[li], o),
+    play: (li, mt = null) => {
+      go('attract');
+      testMeters = mt;
+      go('day', li);
+      testMeters = null;
     },
     pp: () => people.map((p) => [Math.round(p.x), Math.round(p.y), p.st]),
     poke: () => {
       lastInput = T;
     },
     state: () => ({
+      day: L,
+      coins,
+      earned,
+      big: [...bigStands],
       phase,
       phaseT,
       stats,

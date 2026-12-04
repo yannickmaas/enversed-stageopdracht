@@ -22,25 +22,25 @@
   <body>
     <main>
       <h1>Festivalcrew – versies voor de veldtest</h1>
-      <p class="lead">Vijf versies met een andere call-to-action. Open een versie op de installatie-pc (met camera_bridge.py) en vergelijk welke Enversed Studios het meest memorabel maakt.</p>
+      <p class="lead">Vijf versies die stap voor stap meer van Enversed Studios laten zien, allemaal in het spel zelf, op basis van de vier cases uit het research document (hoofdstuk 07). Open een versie op de installatie-pc (met camera_bridge.py) en vergelijk welke Enversed Studios het meest memorabel maakt.</p>
 
-      <a class="v" href="index.html?cta=A"><b>A</b><div><span>Geen call-to-action</span><small>Controle: het spel zonder enige verwijzing naar Enversed Studios.</small></div></a>
-      <a class="v" href="index.html?cta=B"><b>B</b><div><span>Boodschap op het eindscherm</span><small>Na de dag: “Dit was meer dan een spel” en wat Studios voor organisaties maakt.</small></div></a>
-      <a class="v" href="index.html?cta=C"><b>C</b><div><span>QR-code naar Enversed Studios</span><small>Na de dag: een QR-code met de vraag of je wilt zien hoe organisaties met games trainen.</small></div></a>
-      <a class="v" href="index.html?cta=D"><b>D</b><div><span>Boodschap verweven in het spel</span><small>Het spel heet een crew-training van Enversed Studios; de melding en het eindscherm noemen wat teams bij Studios oefenen.</small></div></a>
-      <a class="v" href="index.html?cta=E"><b>E</b><div><span>Crewprofiel + QR-code als souvenir</span><small>Na de dag: jouw crewprofiel (bijv. De Sfeermaker) en een QR-code om het mee te nemen.</small></div></a>
+      <a class="v" href="index.html?cta=A"><b>A</b><div><span>Controle: hekken zonder case</span><small>Geen verwijzing naar Enversed Studios. De hekken hebben wel hun effect (Boost!, Schoon!, Rugwind!, Gekeurd ✓), zodat het spel in alle versies gelijk is.</small></div></a>
+      <a class="v" href="index.html?cta=B"><b>B</b><div><span>Casenaam op elk hek</span><small>Elk hek draagt de naam van een echte case: Sendcloud, Alpheios, Windpark Krammer of Midpoint Brabant.</small></div></a>
+      <a class="v" href="index.html?cta=C"><b>C</b><div><span>Casenaam + uitroep bij afketsen</span><small>Als B; bij afketsen verschijnt kort bijvoorbeeld “Sendcloud: Boost!”.</small></div></a>
+      <a class="v" href="index.html?cta=D"><b>D</b><div><span>C + terugblik na zondag</span><small>Als C; op het eindscherm staat “Jouw hekken waren echte cases van Enversed Studios”, per case één korte regel.</small></div></a>
+      <a class="v" href="index.html?cta=E"><b>E</b><div><span>D + QR-code naar de cases</span><small>Als D, met een QR-code naar de showcases van Enversed Studios (<code>utm_campaign=cta-e</code>).</small></div></a>
       <a class="v wissel" href="index.html?cta=wissel"><b>↻</b><div><span>Wisselen per speler</span><small>Elke nieuwe speler krijgt de volgende versie (A → E), zodat alle versies even vaak gespeeld worden.</small></div></a>
 
       <h2>Zo meet je wat het meest memorabel is</h2>
       <ol>
-        <li><b>Spontane herinnering:</b> vraag spelers bij het weggaan (minimaal 10 minuten na het spelen): “Weet je nog welk bedrijf achter het spel aan de bar zat?” Noteer de versie en of ze “Enversed Studios” noemen.</li>
+        <li><b>Spontane herinnering:</b> vraag spelers bij het weggaan (minimaal 10 minuten na het spelen): “Weet je nog welk bedrijf achter het spel zat, en welke klanten je zag?” Noteer de versie en of ze “Enversed Studios” noemen.</li>
         <li><b>Begrip:</b> “Wat denk je dat dat bedrijf doet?” Noteer of ze trainingen, serious games of iets voor organisaties noemen.</li>
-        <li><b>Interesse:</b> tel per versie hoe vaak de QR-code is gescand. Elke link heeft een eigen kenmerk (<code>utm_campaign=cta-c</code>, <code>cta-e</code>), zodat Enversed dit in de website-statistieken kan zien.</li>
-        <li><b>Speelgedrag:</b> druk op <b>L</b> in het spel om de log als CSV te downloaden: per gespeelde dag de versie, score, keuzes en het crewprofiel.</li>
+        <li><b>Interesse:</b> tel per versie hoe vaak de QR-code is gescand. Alleen versie E heeft een QR-code (<code>utm_campaign=cta-e</code>); Enversed ziet de scans in de website-statistieken.</li>
+        <li><b>Speelgedrag:</b> druk op <b>L</b> in het spel om de log als CSV te downloaden: per gespeelde dag de versie, score, munten, niveau en het aantal standbezoeken.</li>
       </ol>
       <h2>Voorbereiding</h2>
       <ul>
-        <li>Zet in <code>src/game/festival.js</code> bij <code>CTA_URL</code> het adres van de Enversed Studios-pagina.</li>
+        <li><code>CTA_URL</code> in <code>src/game/festival.js</code> wijst naar de showcases van Enversed Studios; pas aan als Enversed een andere pagina wil.</li>
         <li>Test elke versie minstens 10 keer, het liefst met <b>Wisselen per speler</b>, zodat tijdstip en drukte gelijk verdeeld zijn.</li>
         <li>Versie A is de controle: alleen door te vergelijken met A zie je wat een call-to-action toevoegt.</li>
       </ul>

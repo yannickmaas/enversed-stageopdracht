@@ -39,7 +39,8 @@ SEND_HZ = 30              # maximum number of messages per second to the browser
 
 # Original detection values for the white test object.
 BRIGHTNESS_MIN = 200
-SATURATION_MAX = 145
+SATURATION_MAX = 70        # was 145: the brightly lit green field (S ~95, V ~200) passed as "white" and merged with
+                           # blocks into ghost shapes. Paper blocks are caught by the strip range below (salmon/orange).
 MIN_AREA = 3000
 MAX_AREA = 150000
 SOLIDITY_MIN = 0.70
@@ -191,6 +192,8 @@ LOCK_STANDOUT_MIN = 0.25     # ... and that share must be this much higher than 
 LOCK_SEEN_MIN = 0.8          # only lock a block that really was detected in at least 80% of the frames while still
 LOCK_V_DIFF_MAX = 45         # a locked block keeps its look: brightness (V) and saturation (S) of what is inside the
 LOCK_S_DIFF_MAX = 55         # rectangle may differ at most this much from the moment it was locked
+LOCK_STANDOUT_AT_LOCK = 0.5  # when locking, the block must stand out this clearly from the field around it
+LOCK_MAX_UNSEEN_S = 5.0      # a locked block that is not really detected for this long is released anyway (no ghosts)
 
 WINDOW_CAMERA = "People Manager - Camera"
 WINDOW_MASK = "Detection Mask"
@@ -1072,6 +1075,9 @@ class BlockTracker:
             if moved or reshaped:
                 t["still"] = now
                 t["n_still"] = t["seen_still"] = 0
+                if t["locked"]:  # a locked block that jumps or changes shape is not the same block: unlock it
+                    t["locked"] = False
+                    print(f'[blok] #{t["id"]} losgelaten: verschoven of andere vorm')
             t["seen_still"] += 1
             dt = max(0.0, now - t["last"]) or 1 / 30
             k = 1.0 if np.hypot(cx - t["cx"], cy - t["cy"]) > 0.5 * t["S"] else 1 - np.exp(-dt / TRACK_POS_SMOOTH_S)
@@ -1091,7 +1097,7 @@ class BlockTracker:
             if (not t["locked"] and t["hits"] >= TRACK_CONFIRM_FRAMES and now - t["still"] >= LOCK_AFTER_S
                     and t["seen_still"] >= LOCK_SEEN_MIN * max(t["n_still"], 1)):
                 sig = _rect_look(mask, hsv, t)
-                if sig is not None:
+                if sig is not None and sig["cov"] - sig["ring"] >= LOCK_STANDOUT_AT_LOCK:
                     t["locked"] = True
                     t["sig"] = sig
                     print(f'[blok] #{t["id"]} vastgezet')
@@ -1101,7 +1107,7 @@ class BlockTracker:
         # enough of its rectangle has block colour, clearly more than right around it, and it still looks the same.
         if mask is not None and hsv is not None:
             for j, t in enumerate(self.tracks):
-                if t["locked"] and j not in used:
+                if t["locked"] and j not in used and now - t.get("seen", now) <= LOCK_MAX_UNSEEN_S:
                     look = _rect_look(mask, hsv, t)
                     if (look is not None and look["cov"] >= LOCK_KEEP_MIN
                             and look["cov"] - look["ring"] >= LOCK_STANDOUT_MIN
@@ -1112,7 +1118,7 @@ class BlockTracker:
                 if now - t["last"] <= (TRACK_HOLD_S if t["hits"] >= TRACK_CONFIRM_FRAMES else 0.25)]
         for t in self.tracks:
             if t["locked"] and t not in keep:
-                print(f'[blok] #{t["id"]} losgelaten: vorm is weg')
+                print(f'[blok] #{t["id"]} losgelaten: vorm weg of te lang niet herkend')
         self.tracks = keep
         return [dict(t, held=t.get("seen", t["last"]) < now) for t in self.tracks if t["hits"] >= TRACK_CONFIRM_FRAMES]
 
