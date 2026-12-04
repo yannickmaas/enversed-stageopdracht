@@ -37,11 +37,18 @@
     </div>
 
     <!-- no whitespace inside: camera.js writes the status into the last child -->
+    <div id="camStatus" data-s="off" role="status" title="Koppeling met camera_bridge.py (ws://127.0.0.1:8765)"><i></i><span>Camera niet verbonden</span></div>
+    <p>
+      Hekken zijn de blokken op het scherm: wit papier of de grijze staaf (camera_bridge.py, K = kalibreren). Meldingen kies je met touch.
+    </p>
     <p id="ctaInfo"></p>
 
-    <!-- camera.js moet vóór game.js geladen worden -->
-    <script src="js/vendor/qrcode.js"></script>
-    <script src="js/camera.js"></script>
-    <script src="js/game.js"></script>
+    <!-- volgorde: bibliotheken, camera (vóór de game), spelregels, Phaser-scene, start -->
+    <script src="lib/phaser.min.js"></script>
+    <script src="lib/qrcode.js"></script>
+    <script src="src/camera/camera.js"></script>
+    <script src="src/game/festival.js"></script>
+    <script src="src/scenes/FestivalScene.js"></script>
+    <script src="src/main.js"></script>
   </body>
 </html>

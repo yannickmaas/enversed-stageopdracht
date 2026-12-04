@@ -6,19 +6,32 @@ en kiezen tussendoor als crew bij meldingen die de meters en het terrein verande
 
 ## Mappenstructuur
 
+Festivalcrew draait op **Phaser 3.90.0**. Phaser start het spel, draait de gameloop en toont het speelveld;
+de spelregels staan los daarvan in `src/game/festival.js`.
+
 ```
 samengevoegd-concept/
-├── index.html          Pagina: tabbladen (Spelen, Uitleg, Resultaat), speelveld en camerastatus
+├── index.html                 Pagina: tabbladen (Spelen, Uitleg, Resultaat), speelveld en camerastatus
+├── versies.html               Overzicht van de vijf call-to-action-versies (A–E)
 ├── css/
-│   └── style.css       Opmaak van de pagina en de mobiele weergave
-├── js/
-│   ├── camera.js       Koppeling met camera_bridge.py: blokherkenning en kalibratie (uit People Manager)
-│   └── game.js         De game: dagen, bezoekers, hekken, checkpoints, magneten, meldingen en meters
+│   └── style.css              Opmaak van de pagina en de mobiele weergave
+├── lib/
+│   ├── phaser.min.js          Phaser 3.90.0 (lokaal, dus ook zonder internet)
+│   └── qrcode.js              QR-codes op het eindscherm (qrcode-generator, MIT-licentie)
+├── src/
+│   ├── main.js                Start van Phaser: configuratie en het laden van de scene
+│   ├── scenes/
+│   │   └── FestivalScene.js   Phaser-scene: gameloop en weergave van het speelveld
+│   ├── game/
+│   │   └── festival.js        Spelregels: dagen, bezoekers, hekken, checkpoints, magneten, meldingen en meters
+│   └── camera/
+│       └── camera.js          Koppeling met camera_bridge.py: blokherkenning en kalibratie (uit People Manager)
 └── bridge/
-    └── camera_bridge.py  Python-script dat de webcam uitleest en papieren blokken doorgeeft aan de game
+    └── camera_bridge.py       Python-script dat de webcam uitleest en papieren blokken doorgeeft aan de game
 ```
 
-`js/camera.js` moet vóór `js/game.js` geladen worden; `index.html` doet dat al.
+`index.html` laadt de scripts in deze volgorde: `lib/` → `src/camera/camera.js` → `src/game/festival.js` →
+`src/scenes/FestivalScene.js` → `src/main.js`.
 
 ## Bediening
 
@@ -62,11 +75,11 @@ Open `versies.html` voor een overzicht. Elke versie is `index.html?cta=` met een
 | D | Boodschap verweven in het spel (startmelding, de melding, eindscherm) |
 | E | Crewprofiel + QR-code als souvenir |
 
-`?cta=wissel` geeft elke nieuwe speler de volgende versie. Elke gespeelde dag wordt in de browser gelogd; druk op **L** om de log als CSV te downloaden. Zet bij `CTA_URL` in `js/game.js` het adres van de Enversed Studios-pagina; de QR-links krijgen per versie een eigen `utm_campaign`. De QR-codes worden getekend met `js/vendor/qrcode.js` (qrcode-generator, MIT-licentie), dus zonder internet.
+`?cta=wissel` geeft elke nieuwe speler de volgende versie. Elke gespeelde dag wordt in de browser gelogd; druk op **L** om de log als CSV te downloaden. Zet bij `CTA_URL` in `src/game/festival.js` het adres van de Enversed Studios-pagina; de QR-links krijgen per versie een eigen `utm_campaign`. De QR-codes worden getekend met `lib/qrcode.js` (qrcode-generator, MIT-licentie), dus zonder internet.
 
 ## Instellingen
 
-De belangrijkste waarden staan bovenaan in `js/game.js`:
+De belangrijkste waarden staan bovenaan in `src/game/festival.js`:
 
 | Waarde        | Betekenis                                                        |
 | ------------- | ---------------------------------------------------------------- |

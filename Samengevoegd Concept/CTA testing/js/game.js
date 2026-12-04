@@ -75,7 +75,7 @@
       stage: { x: 16, y: 952, w: 230, h: 160 },
       obst: [
         { n: 'Foodtruck', x: 430, y: 420, hw: 110, hh: 46, a: 0, col: '#3E8ED0' },
-        { n: 'Hek', x: 250, y: 660, hw: 140, hh: 9, a: 0.22, col: '#9A5B34' },
+        { n: 'Hek', x: 250, y: 660, hw: 115, hh: 9, a: 0.22, col: '#9A5B34' }, // Vrijdag iets eenvoudiger: korter hek (was 140)
         { n: 'Toiletten', x: 640, y: 790, hw: 62, hh: 74, a: 0, col: '#8C6BC8' },
         { n: 'Merch', x: 150, y: 330, hw: 60, hh: 42, a: 0, col: '#E0337A' },
       ],
@@ -103,125 +103,42 @@
       },
       cps: [
         [640, 350],
-        [120, 520],
+        [440, 580], // was [120, 520]: na checkpoint 1 onbereikbaar zonder overlappende blokken
         [480, 870],
       ],
-      mags: [[660, 590, 150]],
+      mags: [[660, 590, 120]], // Vrijdag iets eenvoudiger: kleiner magneetbereik (was 150)
     },
+    // Zaterdag en zondag: hetzelfde veld als vrijdag (zie het blok direct hieronder), alleen de checkpoints staan anders.
+    // Het enige extra obstakel komt uit de keuze aan het eind van de vorige dag.
     {
       name: 'Zaterdag',
       fences: 3,
       goal: 4,
       vehicle: 'de golfkar van de crew',
-      gate: { x: 300, y: 118 },
-      gates: [300],
-      stage: { x: 546, y: 952, w: 230, h: 160 },
-      obst: [
-        { n: 'Foodtruck', x: 380, y: 390, hw: 120, hh: 44, a: 0, col: '#3E8ED0' },
-        { n: 'Hek', x: 560, y: 640, hw: 130, hh: 9, a: -0.25, col: '#9A5B34' },
-        { n: 'Toiletten', x: 130, y: 780, hw: 58, hh: 70, a: 0, col: '#8C6BC8' },
-        { n: 'Merch', x: 660, y: 320, hw: 58, hh: 40, a: 0, col: '#E0337A' },
-        { n: 'Bar', x: 330, y: 870, hw: 66, hh: 40, a: 0, col: '#F26B3A' },
-        {
-          n: 'Golfkar',
-          x: 200,
-          y: 540,
-          hw: 46,
-          hh: 26,
-          a: 0,
-          col: '#FFD34D',
-          mover: { x0: 110, x1: 680, v: 130 },
-        },
-      ],
-      mud: [{ x: 620, y: 800, rx: 110, ry: 44 }],
-      path: [
-        [300, 118],
-        [300, 520],
-        [200, 700],
-        [440, 860],
-        [600, 960],
-      ],
-      gen: { x: 100, y: 293 },
-      fuse: { x: 720, y: 900 },
-      cable: [
-        [100, 300],
-        [330, 560],
-        [560, 610],
-        [720, 900],
-      ],
-      spots: {
-        sporen: [300, 556],
-        kabel: [560, 610],
-        zekering: [720, 900],
-        jerrycan: [100, 300],
-        lampen: [640, 1010],
-      },
       cps: [
-        [150, 380],
-        [620, 470],
-        [430, 760],
-      ],
-      mags: [[310, 620, 140]],
+        [250, 240],
+        [160, 560],
+        [460, 850],
+      ], // getest: route 1-2-3-podium haalbaar met 3 losse blokken
     },
     {
       name: 'Zondag',
       fences: 2,
       goal: 6,
       vehicle: 'de golfkar van de crew',
-      gate: { x: 396, y: 118 },
-      gates: [396],
-      stage: { x: 281, y: 960, w: 230, h: 150 },
-      obst: [
-        { n: 'Foodtruck', x: 200, y: 380, hw: 100, hh: 42, a: -0.12, col: '#3E8ED0' },
-        { n: 'Foodtruck', x: 600, y: 380, hw: 100, hh: 42, a: 0.12, col: '#3E8ED0' },
-        { n: 'Hek', x: 396, y: 560, hw: 120, hh: 9, a: 0, col: '#9A5B34' },
-        { n: 'Toiletten', x: 80, y: 760, hw: 54, hh: 70, a: 0, col: '#8C6BC8' },
-        { n: 'Bar', x: 712, y: 760, hw: 58, hh: 44, a: 0, col: '#F26B3A' },
-        {
-          n: 'Golfkar',
-          x: 400,
-          y: 720,
-          hw: 46,
-          hh: 26,
-          a: 0,
-          col: '#FFD34D',
-          mover: { x0: 150, x1: 650, v: 160 },
-        },
-      ],
-      mud: [{ x: 396, y: 860, rx: 150, ry: 40 }],
-      path: [
-        [396, 118],
-        [396, 460],
-        [600, 620],
-        [396, 800],
-        [396, 960],
-      ],
-      gen: { x: 712, y: 243 },
-      fuse: { x: 180, y: 910 },
-      cable: [
-        [712, 250],
-        [520, 470],
-        [300, 650],
-        [180, 910],
-      ],
-      spots: {
-        sporen: [520, 470],
-        kabel: [300, 650],
-        zekering: [180, 910],
-        jerrycan: [712, 250],
-        lampen: [470, 1020],
-      },
       cps: [
-        [120, 250],
-        [680, 570],
-        [230, 630],
-      ],
-      mags: [
-        [600, 880, 150],
-        [120, 500, 130],
-      ],
+        [330, 240],
+        [265, 520],
+        [400, 840],
+      ], // getest: route 1-2-3-podium haalbaar met 2 losse blokken
     },
   ];
+  {
+    const F = LEVELS[0];
+    for (const d of LEVELS.slice(1))
+      for (const k of ['gate', 'gates', 'stage', 'obst', 'mud', 'path', 'gen', 'fuse', 'cable', 'spots', 'mags'])
+        if (!(k in d)) d[k] = F[k];
+  }
   // Checkpoints work as in People Manager: every checkpoint a visitor passes fills them up.
   // 0 checkpoints = leeg, 1-2 = halfvol, all 3 = vol. Points at the stage by state.
   const R_CP = 42,

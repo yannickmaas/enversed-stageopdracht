@@ -49,8 +49,11 @@ SOLIDITY_MIN = 0.70
 BLOCK_ASPECT_MAX = 8.0     # long side / short side
 BLOCK_RECT_MIN = 0.75      # area / area of the rotated bounding rectangle (it must be rectangular)
 BLOCK_CONTRAST_MIN = 40    # a block must be this much brighter (V, 0..255) than the screen right around it
-BLOCK_CLIPPED_MAX = 0.12   # more overexposed pixels than this: a reflection of a lamp/window, not paper or the strip
+BLOCK_CLIPPED_MAX = 0.30   # more overexposed pixels than this: a reflection of a lamp/window (a shiny strip may have a few)
 HALO_CLIPPED_MAX = 0.06    # overexposed pixels right around a candidate: it is the glow of a lamp reflection, not a block
+GLOW_SPREAD_MAX = 45       # paper and the strip are evenly lit; a lamp reflection is a few bright streaks in a fading glow.
+                           # More than this difference (V) between the median and the darkest 10% inside: a glow, not a block
+GLOW_BRIGHT_MIN = 0.25     # ... and at least this share of it is (almost) as bright as its brightest part: the lamp itself
 CLIP_LEVEL = 245           # a pixel counts as overexposed from this value (some webcams top out below 255)
 REFERENCE_DIFF_MIN = 35    # with a reference image (key B): a block must differ this much from the empty field
 # Grey blocks (a long light-grey strip, e.g. aluminium or grey plastic): also a wall in the game.
@@ -59,13 +62,21 @@ REFERENCE_DIFF_MIN = 35    # with a reference image (key B): a block must differ
 GREY_V_MIN = 110            # minimum brightness (V) of a grey block
 GREY_S_MAX = 60             # maximum saturation (S) of a grey block: grey has (almost) no colour
 GREY_SAT_CONTRAST_MIN = 45  # the screen around a grey block must be this much more saturated
+# Under the light of the screen the camera can see a paper block as salmon/orange instead of white. On a bright,
+# colourful part of the field (a magnet's glow, a light-green path) it is then not brighter and not greyer than
+# its surroundings, but it is clearly a different colour. Red/orange things on the screen itself are much darker.
+WARM_BLOCK_H_MAX = 20         # warm hue: at most this or at least 180 - this (OpenCV hue 0..180)
+WARM_BLOCK_S_MIN = 60         # the block really has that warm colour
+WARM_BLOCK_V_MIN = 120        # lit by the room, unlike red/orange on the screen (V ~40-60 at this exposure)
+HUE_CONTRAST_MIN = 35         # hue distance to the screen around it
+HUE_ROUTE_DARKER_MAX = 15     # it may be at most this much darker than its surroundings
 # The grey strip as the webcam really sees it: with manual exposure and the screen light it turns
 # salmon/orange (measured: H 2-9, S 110-140, V ~170). These values catch that colour; the sand path
-# (H ~20) and the strongly coloured game objects (S > 175) fall outside. Click on the strip in the
+# (H ~20) and the strongly coloured game objects (S > 230) fall outside. Click on the strip in the
 # camera window to print its HSV value and adjust these numbers to your own light.
 STRIP_H_MAX = 15            # hue up to this (and from 180 - STRIP_H_MAX upwards: red wraps around)
 STRIP_S_MIN = 60
-STRIP_S_MAX = 175
+STRIP_S_MAX = 215           # was 175: on a bright green field (Zaterdag) paper blocks reached S 179-195; game objects stay above 230
 STRIP_V_MIN = 120
 REFERENCE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camera_reference.png")
 
@@ -490,14 +501,32 @@ def _block_context_check(contour, box, ctx):
             s = ctx["s"][y0:y1, x0:x1]
             s_in = float(np.median(s[ins]))
             s_contrast = float(np.median(s[ring])) - s_in
-            if not (s_in <= GREY_S_MAX and s_contrast >= GREY_SAT_CONTRAST_MIN):
-                return f"niet lichter of grijzer dan omgeving ({contrast:.0f}, {s_contrast:.0f})"
+            grey = s_in <= GREY_S_MAX and s_contrast >= GREY_SAT_CONTRAST_MIN
+            # or: a warm-coloured (salmon/orange) block on a cool-coloured screen
+            h = ctx["h"][y0:y1, x0:x1].astype(np.int16)
+            h_in = float(np.median(h[ins]))
+            ring_col = ring & (s >= WARM_BLOCK_S_MIN)
+            h_ring = float(np.median(h[ring_col])) if ring_col.any() else h_in
+            h_diff = abs(h_in - h_ring)
+            h_diff = min(h_diff, 180 - h_diff)
+            warm = (h_in <= WARM_BLOCK_H_MAX or h_in >= 180 - WARM_BLOCK_H_MAX) and s_in >= WARM_BLOCK_S_MIN \
+                and float(np.median(v[ins])) >= WARM_BLOCK_V_MIN
+            other_colour = warm and h_diff >= HUE_CONTRAST_MIN and contrast >= -HUE_ROUTE_DARKER_MAX
+            if not (grey or other_colour):
+                return f"niet lichter, grijzer of anders gekleurd dan omgeving ({contrast:.0f}, {s_contrast:.0f}, kleur {h_diff:.0f})"
+    # A lamp reflection is a large bright area in a glow that fades towards its edge. Paper and the (metal) strip are
+    # lit fairly evenly; the strip may have a shiny spot, but that is a small part of it.
+    vin = v[ins].astype(np.int16)
+    spread = float(np.median(vin)) - float(np.percentile(vin, 10))
+    bright = float(np.mean(vin >= float(np.percentile(vin, 99)) - 12))
+    if spread > GLOW_SPREAD_MAX and bright >= GLOW_BRIGHT_MIN:
+        return f"gloed van een lamp (ongelijk belicht {spread:.0f}, fel {bright:.0%})"
     clipped = float(np.mean(ctx["clipped"][y0:y1, x0:x1][ins]))
     if clipped > BLOCK_CLIPPED_MAX:
         return f"reflectie ({clipped:.0%} overbelicht)"
     if ring.any():
         halo = float(np.mean(ctx["clipped"][y0:y1, x0:x1][ring]))
-        if halo > HALO_CLIPPED_MAX or (clipped > 0.02 and halo > 0.02):
+        if halo > HALO_CLIPPED_MAX:
             return f"gloed van een reflectie ({halo:.0%} overbelicht eromheen)"
     ref = ctx.get("ref")
     if ref is not None:
@@ -514,7 +543,7 @@ def detect_objects(frame, rejected=None, sensor=None, reference=None):
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     context = None
     if sensor is not None:
-        context = {"v": hsv[..., 2], "s": hsv[..., 1], "clipped": sensor.max(axis=2) >= CLIP_LEVEL,
+        context = {"v": hsv[..., 2], "s": hsv[..., 1], "h": hsv[..., 0], "clipped": sensor.max(axis=2) >= CLIP_LEVEL,
                    "v_sensor": cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)[..., 2],
                    "ref": reference if reference is not None and reference.shape == sensor.shape[:2] else None}
     combined = None
