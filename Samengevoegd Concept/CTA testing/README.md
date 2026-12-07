@@ -19,13 +19,15 @@ staan de meters op het eindscherm, en na elke dag in het tabblad Resultaat. Er z
 op basis van het aantal bezoekers dat je het hele weekend nodig had (Topfestival ≤ 12, Groot festival ≤ 18,
 Stadsfestival ≤ 24, Dorpsfeest ≤ 32, daarboven Buurtfeestje; `TIERS`), plus per dag het aantal bezoekers en het oordeel.
 
-**Hekken = cases van Enversed Studios.** De hekken zijn de vier cases uit het research document (hoofdstuk 07). Volgens
-de principes *Mechanic With Purpose* en *Experience the Expertise* wordt een case niet in tekst uitgelegd: het hek doet
-waar de case over gaat. Sendcloud (Delivery Dash, power-ups) → **Boost!** (bezoeker loopt even sneller); Alpheios
-(cleanroom: goed en fout zien) → **Schoon!** (Onderhoud +2%); Windpark Krammer (360°-tour windturbine) → **Rugwind!** (de
-bezoeker glijdt verder langs het hek); Midpoint Brabant (vrachtwagenkeuring) → **Gekeurd ✓** (bezoeker staat even stil).
-De effecten zijn in alle CTA-versies gelijk; alleen wat je van de case ziet verschilt: A geen naam, B de naam,
-C ook "Sendcloud: Boost!" bij afketsen, D ook een korte terugblik na zondag, E ook een QR-code naar de cases (`CASES`).
+**Stands = cases van Enversed Studios.** De vier stands (checkpoints) zijn de vier cases uit het research document
+(hoofdstuk 07). Volgens de principes *Mechanic With Purpose* en *Experience the Expertise* wordt een case niet in tekst
+uitgelegd: de stand doet waar de case over gaat als een bezoeker er aankomt. Bar = Sendcloud (Delivery Dash, power-ups) →
+**Boost!** (bezoeker loopt even sneller); Schoonmaak = Alpheios (cleanroom: goed en fout zien) → **Schoon!** (glinstering);
+Stroomkast = Windpark Krammer (360°-tour windturbine) → **Rugwind!** (bezoeker wordt even vooruit geblazen); EHBO =
+Midpoint Brabant (vrachtwagenkeuring) → **Gekeurd ✓** (bezoeker staat even stil). De hekken (blokken) zijn gewone hekken.
+De effecten zijn in alle CTA-versies gelijk; alleen wat je van de case ziet verschilt: A geen naam, B de casenaam onder
+elke stand, C ook "Sendcloud: Boost!" bij aankomst, D ook een korte terugblik na zondag, E ook een QR-code naar de cases
+(`CASES`, koppeling stand–case in `METERS`).
 
 **Problemen per dag.** De zwakste meter bepaalt het probleem van zaterdag en zondag: Onderhoud → modder,
 Veiligheid → de magneet duwt harder en verder, Elektriciteit → stroomstoring, Sfeer → een rij die de doorgang blokkeert.
@@ -142,6 +144,12 @@ Twee extra controles, allebei aan en uit te zetten in het cameravenster (bewaard
 
 ## Blokken
 
+**Blokkleur aanleren (elk soort blok, elk licht).** Leg een blok op het veld en houd **Shift** ingedrukt terwijl je in het
+cameravenster op het blok klikt. De bridge onthoudt de kleur (`bridge/block_colour.json`) en herkent daarna elke
+rechthoek in die kleur, op de tint: lichter of donkerder licht maakt niet uit. Verandert het licht sterk, klik dan
+nog eens met Shift op het blok: elk monster komt erbij. **U** vergeet alle aangeleerde kleuren. Een vorm telt alleen als
+het een rechthoek is (geen dunne streep) en het veld eromheen duidelijk een andere kleur heeft.
+
 De camera herkent twee soorten blokken als hek:
 
 - **Wit papier:** lichter dan het scherm eromheen.
@@ -156,9 +164,9 @@ Open `versies.html` voor een overzicht. Elke versie is `index.html?cta=` met een
 
 | Versie | Call-to-action |
 | ------ | -------------- |
-| A | Controle: hekken zonder case |
-| B | Casenaam op elk hek |
-| C | Casenaam + korte uitroep bij afketsen |
+| A | Controle: stands zonder case |
+| B | Casenaam onder elke stand |
+| C | Casenaam + korte uitroep bij aankomst op een stand |
 | D | C + terugblik op de cases na zondag |
 | E | D + QR-code naar de cases (showcases) |
 
@@ -172,7 +180,7 @@ De belangrijkste waarden staan bovenaan in `src/game/festival.js`:
 | ------------- | ---------------------------------------------------------------- |
 | `VISITORS`    | Aantal bezoekers per festivaldag                                 |
 | `NEXT_PAUSE`  | Seconden tussen twee bezoekers                                   |
-| `STUCK_S`     | Na hoeveel seconden een vastgelopen bezoeker opnieuw binnenkomt  |
+| `STUCK_S`     | Na hoeveel seconden (7) een vastgelopen bezoeker verdwaalt       |
 | `LEVELS`      | Per dag: stands (`st`), verhaal (`story`), extra obstakel (`extra`), aantal hekken en doel |
 | `MAGNET`      | Trekkracht en grijpafstand van de magneten                       |
 | `STAND_GAIN`  | Hoeveel procent een meter stijgt per bezoeker bij een stand      |

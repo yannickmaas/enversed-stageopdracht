@@ -17,13 +17,14 @@
   view.width = W;
   view.height = H;
   // paper blocks seen by the camera are fences too (same collision); with the camera on, the field ignores touch
-  // Every fence (paper block or touch fence) is a real Enversed Studios case: the four projects from the research
-  // document (ResearchDoc ch. 07). Following its principles 'Mechanic With Purpose' and 'Experience the Expertise',
-  // a case is not explained in text: the fence does what the case is about, so you feel it instead of reading it.
-  //   Sendcloud (Delivery Dash, power-ups)        -> Boost!     the visitor walks faster for a moment
-  //   Alpheios (cleanroom: see good and wrong)    -> Schoon!    a sparkle and the Onderhoud meter goes up
-  //   Windpark Krammer (360° tour of a turbine)   -> Rugwind!   a gust carries the visitor further
-  //   Midpoint Brabant (VR truck inspection)      -> Gekeurd ✓  the visitor is checked for a moment, then goes on
+  // Every stand (checkpoint) is a real Enversed Studios case: the four projects from the research document
+  // (ResearchDoc ch. 07). Following its principles 'Mechanic With Purpose' and 'Experience the Expertise', a case is
+  // not explained in text: the stand does what the case is about when a visitor reaches it.
+  //   Bar        - Sendcloud (Delivery Dash, power-ups)       -> Boost!     the visitor walks faster for a moment
+  //   Schoonmaak - Alpheios (cleanroom: see good and wrong)   -> Schoon!    a sparkle
+  //   Stroomkast - Windpark Krammer (360° tour of a turbine)  -> Rugwind!   a gust carries the visitor on, faster
+  //   EHBO       - Midpoint Brabant (VR truck inspection)     -> Gekeurd ✓  the visitor is checked for a moment
+  // The fences (paper blocks) are plain fences again.
   // The effects are the same in every CTA version (equal gameplay); only how much of the case you see differs.
   // Source: enversedstudios.com (portfolio pages, December 2026).
   const CASES = [
@@ -32,16 +33,11 @@
     { n: 'Windpark Krammer', fx: 'wind', w: 'Rugwind!', r: '360°-tour door een windturbine' },
     { n: 'Midpoint Brabant', fx: 'check', w: 'Gekeurd ✓', r: 'VR-training: vrachtwagens keuren' },
   ];
-  const caseMap = new WeakMap();
   let caseNext = 0,
     usedCases = new Set(),
     casePopAt = {};
-  const caseFor = (w) => {
-    if (!caseMap.has(w)) caseMap.set(w, caseNext++ % CASES.length);
-    return caseMap.get(w);
-  };
   const camWalls = () =>
-    window.CAM ? CAM.wallList().map((w) => ({ x: w.x, y: w.y, hw: w.hw, hh: w.hh, a: w.ar, cs: caseFor(w) })) : [];
+    window.CAM ? CAM.wallList().map((w) => ({ x: w.x, y: w.y, hw: w.hw, hh: w.hh, a: w.ar })) : [];
   const camOn = () => !!(window.CAM && CAM.state().connected);
   // Fences come only from the paper blocks (camera). Touch is only for the notifications, start and result screens.
   // For testing without camera: index.html?hekken=touch lets you place fences with touch or mouse.
@@ -78,7 +74,7 @@
     DAY_IDLE_S = 45,
     VISITORS = 10,
     NEXT_PAUSE = 2, // seconds between two visitors (they may overlap)
-    STUCK_S = 10; // day: 10 visitors, strictly one at a time; the next starts 6 s after the previous arrived or got lost
+    STUCK_S = 7; // a visitor stuck this long gets lost (so visitors do not pile up) // day: 10 visitors, strictly one at a time; the next starts 6 s after the previous arrived or got lost
 
   // ---- Levels: one festival day each, harder every day (canvas units 792 x 1152) ----
   // obst: fixed obstacles (mover: drives between x0 and x1 at v px/s and pushes people) · mud: slows people down
@@ -189,18 +185,17 @@
   // Stands (the checkpoints): every stand a visitor passes adds to the meter of that stand and gives points.
   // fill (for the stats): 0 stands = leeg, 1-2 = halfvol, all 3 = vol.
   const R_CP = 42,
-    STAND_GAIN = 4, // meter % per visitor at a stand (a good weekend ends around 70-80%)
-    CLEAN_GAIN = 2; // meter % per visitor at a stand (a good weekend ends around 70-80%)
+    STAND_GAIN = 4; // meter % per visitor at a stand (a good weekend ends around 70-80%)
   // The four meters, each with the colour and name of its stand (kind, meter, colour, stand). Not white, grey or salmon: the camera would see those as blocks.
   const METERS = [
-    ['onderhoud', 'Onderhoud', '#8C6BC8', 'Schoonmaak'],
-    ['sfeer', 'Sfeer', '#E0337A', 'Bar'],
-    ['veilig', 'Veiligheid', '#FFC94A', 'EHBO'],
-    ['stroom', 'Elektriciteit', '#19B3A6', 'Stroomkast'],
+    ['onderhoud', 'Onderhoud', '#8C6BC8', 'Schoonmaak', 1], // last: the case of this stand (index in CASES)
+    ['sfeer', 'Sfeer', '#E0337A', 'Bar', 0],
+    ['veilig', 'Veiligheid', '#FFC94A', 'EHBO', 3],
+    ['stroom', 'Elektriciteit', '#19B3A6', 'Stroomkast', 2],
   ];
-  const MET = Object.fromEntries(METERS.map(([k, n, col, stand]) => [k, { n, col, stand }]));
+  const MET = Object.fromEntries(METERS.map(([k, n, col, stand, cs]) => [k, { n, col, stand, cs }]));
   // Magnets do not catch visitors any more: they push them aside and send them another way (omleiden).
-  const MAGNET = { push: 430, core: 24 };
+  const MAGNET = { push: 430, core: 24, hold: 1.4, fade: 0.8, down: 0 }; // hold/fade: s in range before it lets go
   let L = 0,
     LV,
     GATE,
@@ -283,9 +278,9 @@
   const CTA_URL = 'https://enversedstudios.com/en/showcases/'; // link behind the QR code (version E): the cases
   // The versions are steps in how visible Enversed Studios is, all inside the game (based on the cases):
   const CTA_VARIANTS = {
-    A: 'Controle: hekken zonder case',
-    B: 'Casenaam op elk hek',
-    C: 'Casenaam + korte uitroep bij afketsen',
+    A: 'Controle: stands zonder case',
+    B: 'Casenaam bij elke stand',
+    C: 'Casenaam + korte uitroep bij een stand',
     D: 'C + terugblik op de cases na zondag',
     E: 'D + QR-code naar de cases',
   };
@@ -307,7 +302,7 @@
   }
   function showVariant() {
     const el = document.getElementById('ctaInfo');
-    if (el) el.textContent = `Versie ${CTA}: ${CTA_VARIANTS[CTA]}${CTA_ROTATE ? ' (wisselt per speler)' : ''} · L = log downloaden`;
+    if (el) el.textContent = CTA; // only the version letter (A–E), as in the log
   }
   if (CTA_ROTATE) nextVariant();
   else showVariant();
@@ -730,29 +725,13 @@
       const wx = nx * cs - ny * sn,
         wy = nx * sn + ny * cs,
         vn = p.vx * wx + p.vy * wy;
+      p.hitN = [wx, wy]; // last wall/fence touched (the magnet must not push the visitor back into it)
+      p.hitT = T;
       if (vn < 0) {
         const e = 1.7; // 1 + bounciness: .7 of the speed comes back, the same for everyone p.vx-=e*vn*wx; p.vy-=e*vn*wy; // 1 + bounciness: .45-.95 of the speed comes back
         if (vn < -40) {
           p.bounceT = 0.4;
           p.hop = 0.3;
-          if (o.cs != null && T - (p.fxAt ?? -9) > 1) {
-            // the case effect (same in every version)
-            const c = CASES[o.cs];
-            p.fxAt = T;
-            if (c.fx === 'boost') p.boostT = 1.5;
-            if (c.fx === 'wind') p.windT = 0.7;
-            if (c.fx === 'check') p.checkT = 0.6;
-            if (c.fx === 'clean') p.sparkT = 0.8;
-            if (counting()) {
-              usedCases.add(o.cs);
-              if (c.fx === 'clean') meters.onderhoud = Math.min(100, meters.onderhoud + CLEAN_GAIN); // Schoon!: onderhoud
-              if (T - (casePopAt[o.cs] ?? -99) > 2.5) {
-                casePopAt[o.cs] = T;
-                // a short shout, readable at a glance: A and B only the effect, from C on with the client's name
-                pop(o.x, o.y - 40, showCaseLine() ? `${c.n}: ${c.w}` : c.w, C.sun);
-              }
-            }
-          }
         }
       } // a real bounce: fly back for a moment and hop
       if (o.mover) {
@@ -831,7 +810,7 @@
         dy = 1;
       /* straight on: every visitor walks and bounces the same way */ if (p.slideT > 0) {
         p.slideT -= dt;
-        const k = p.windT > 0 ? 1.9 : 1.4; // Windpark Krammer: a gust carries the visitor further along the fence
+        const k = 1.4;
         dx += p.slide[0] * k;
         dy += p.slide[1] * k;
       }
@@ -841,7 +820,7 @@
       } // attract: they walk to the stage by themselves
       const inMud = MUD.concat(DARK).some((m) => ((p.x - m.x) / m.rx) ** 2 + ((p.y - m.y) / m.ry) ** 2 < 1),
         l = Math.hypot(dx, dy) || 1,
-        sp = p.sp * (inMud ? 0.4 : 1) * (p.boostT > 0 ? 1.2 : 1); // Sendcloud: boost
+        sp = p.sp * (inMud ? 0.4 : 1) * (p.boostT > 0 ? 1.2 : 1) * (p.windT > 0 ? 1.3 : 1); // Sendcloud: boost, Windpark: tailwind
       p.vx += ((dx / l) * sp - p.vx) * Math.min(1, dt * (p.bounceT > 0 ? 0.5 : 2.2));
       p.vy += ((dy / l) * sp - p.vy) * Math.min(1, dt * (p.bounceT > 0 ? 0.5 : 2.2));
       if (p.bounceT > 0) p.bounceT -= dt;
@@ -861,18 +840,37 @@
         }
         if (p.magM !== m) {
           p.magM = m;
+          p.magTime = 0;
           p.magSide = mx < 0 ? -1 : 1; // pushed out on the side they come in
           if (!p.auto && counting()) {
             stats.mag++;
             pop(m.x, m.y - m.r - 16, `${p.name} wordt omgeleid`, '#B6ABD3');
           }
         }
+        // The magnet lets go after MAGNET.hold s in its range, so it can never hold a visitor against a fence
+        p.magTime += dt;
+        const hold = Math.max(0, Math.min(1, 1 - (p.magTime - MAGNET.hold) / MAGNET.fade));
+        if (hold <= 0) continue;
         const kk = 1 - d / m.r,
-          v = MAGNET.push * kk * dt;
-        p.x += p.magSide * v + (mx / d) * v * 0.6;
-        p.y += (my / d) * v * 0.6;
+          v = MAGNET.push * kk * dt * hold;
+        let ux = p.magSide + (mx / d) * 0.6,
+          uy = (my / d) * 0.6 + MAGNET.down; // down > 0 would also nudge towards the stage
+        // just bounced off a fence or wall: never push back into it. Push along it instead, and if the sideways push
+        // pointed into it, turn the sideways push around for the rest of this magnet.
+        if (p.hitN && T - p.hitT < 0.2) {
+          const [nx, ny] = p.hitN,
+            into = ux * nx + uy * ny;
+          if (into < 0) {
+            ux -= into * nx;
+            uy -= into * ny;
+          }
+          if (p.magSide * nx < -0.3) p.magSide = -p.magSide;
+        }
+        p.x += ux * v;
+        p.y += uy * v;
         p.slide = [p.magSide, 0.35];
-        p.slideT = 0.35;
+        p.slideT = 0.35 * hold;
+        collide(p); // a push never leaves a visitor inside a fence
       }
       // Stands only react while a day really counts: on the idle screen (and while a day waits for a block) visitors
       // walk past them without anything happening, so nothing lights up that could look like play or a block.
@@ -881,6 +879,12 @@
         if (Math.abs(p.x - c.x) < c.r + 10 && Math.abs(p.y - c.y) < c.r + 10) {
           p.taken.add(c.k);
           c.flash = T;
+          // the case effect of this stand (Bar: Sendcloud, Schoonmaak: Alpheios, Stroomkast: Windpark, EHBO: Midpoint)
+          const fx = CASES[MET[c.m].cs].fx;
+          if (fx === 'boost') p.boostT = 1.5;
+          if (fx === 'wind') p.windT = 1.0;
+          if (fx === 'check') p.checkT = 0.6;
+          if (fx === 'clean') p.sparkT = 0.8;
           if (!p.auto && counting()) {
             // a visitor at a stand builds the festival: that stand's meter goes up
             stats.visits++;
@@ -888,7 +892,10 @@
             meters[c.m] = Math.min(100, meters[c.m] + STAND_GAIN);
             for (const lim of [50, 75])
               if (was < lim && meters[c.m] >= lim) pop(W / 2, 140, `${MET[c.m].n} ${lim}%: ${GROW[c.m][lim === 50 ? 0 : 1]}`, MET[c.m].col);
-            pop(c.x, c.y - c.r - 24, `${MET[c.m].stand} ${p.taken.size}/3 · ${MET[c.m].n} +${STAND_GAIN}`, MET[c.m].col);
+            // the case of this stand: its effect is the same in every version; from C on with the client's name
+            const cs = CASES[MET[c.m].cs];
+            usedCases.add(MET[c.m].cs);
+            pop(c.x, c.y - c.r - 24, `${MET[c.m].stand} ${p.taken.size}/3 · ${MET[c.m].n} +${STAND_GAIN} · ${showCaseLine() ? `${cs.n}: ${cs.w}` : cs.w}`, MET[c.m].col);
           }
         }
       }
@@ -1014,7 +1021,7 @@
       sel = h.f;
       drag = { f: h.f, rot: !!h.rot, dx: x - h.f.x, dy: y - h.f.y };
     } else if (fences.length < MAX_FENCES && y > 150) {
-      const f = { x, y, hw: 70, hh: 12, a: 0, born: T, cs: caseNext++ % CASES.length };
+      const f = { x, y, hw: 70, hh: 12, a: 0, born: T };
       fences.push(f);
       sel = f;
       drag = { f, dx: 0, dy: 0 };
@@ -1087,17 +1094,22 @@
       }
     }
   }
-  // stuck: hardly moved for STUCK_S seconds -> disappears and comes in again at the entrance (does not count as lost)
+  // stuck: hardly moved for STUCK_S seconds -> the visitor gets lost and leaves the field (counts as lost),
+  // so stuck visitors never pile up
   function unstick() {
     for (const walking of people) {
       if (walking.auto || walking.st !== 'walk') continue;
       if (!walking.anc || Math.hypot(walking.x - walking.anc[0], walking.y - walking.anc[1]) > 80)
         walking.anc = [walking.x, walking.y, T];
       else if (T - walking.anc[2] > STUCK_S) {
-        if (phase === 'day') pop(walking.x, walking.y, `${walking.name} zat vast`, C.sun);
-        Object.assign(walking, { x: GATE.x, y: GATE.y + 20, vx: 0, vy: 90, slideT: 0, bounceT: 0, hop: 0, anc: null, born: T });
+        walking.st = 'gone';
+        if (counting()) {
+          stats.lost++;
+          pop(walking.x, walking.y, `${walking.name} zat vast en is verdwaald`, '#FF8A7A');
+        }
       }
     }
+    people = people.filter((p) => p.st !== 'gone');
   }
   function update(dt) {
     T += dt;
@@ -1345,15 +1357,23 @@
       text('Stroomstoring', d.x, d.y + 2, 15, '#B6ABD3', 800);
     }
     for (const m of MUD) {
-      g.fillStyle = '#7A5A3A';
-      g.beginPath();
-      g.ellipse(m.x, m.y, m.rx, m.ry, 0, 0, 7);
-      g.fill();
-      g.fillStyle = '#8E6B47';
-      g.beginPath();
-      g.ellipse(m.x - m.rx * 0.25, m.y - 4, m.rx * 0.45, m.ry * 0.4, 0, 0, 7);
-      g.fill();
-      text('Modder', m.x, m.y + 2, 15, 'rgba(255,246,226,.85)', 700);
+      // Mud is drawn as a few small, separate puddles, not one big patch: a big brown oval looked like a (salmon)
+      // paper block to the camera. Each puddle is too small to be a block and the gaps keep them apart. Dark, and
+      // the label in dark ink (light text could look white). Walking through the area still slows visitors down.
+      const k = m.rx / 100;
+      for (const [dx, dy] of [[-72, -9], [-24, 10], [24, -9], [72, 10]]) {
+        const px = m.x + dx * k,
+          py = m.y + dy * (m.ry / 40);
+        g.fillStyle = '#5E4632';
+        g.beginPath();
+        g.ellipse(px, py, 16 * k, 13, 0, 0, 7);
+        g.fill();
+        g.fillStyle = '#6E5640';
+        g.beginPath();
+        g.ellipse(px - 4 * k, py - 3, 6 * k, 4, 0, 0, 7);
+        g.fill();
+      }
+      text('Modder', m.x, m.y + m.ry * 0.5 + 20, 14, C.ink, 800);
     }
     // gate
     for (const gx of LV.gates) {
@@ -1442,18 +1462,17 @@
       text(M.stand, c.x, c.y - S + 19, 15, c.m === 'veilig' ? C.ink : '#fff', 800, 'center', S * 2 - 18);
     }
     for (const m of MAGS) {
-      // range (dark disc, dashed edge) and a teal horseshoe; rings that move outwards show the push.
-      // Dark and not warm on purpose: a paper block on the magnet must stay lighter than the field around it and
-      // must not share its (salmon/red) colour, otherwise the camera ignores it (was a light purple glow + red magnet).
+      // The range around the magnet is colourless on purpose (only a faint black disc, dashed edge and black rings that
+      // move outwards to show the push): a coloured glow confused the block detection. The magnet icon keeps its colour.
       const rg = g.createRadialGradient(m.x, m.y, MAGNET.core, m.x, m.y, m.r);
-      rg.addColorStop(0, 'rgba(24,16,48,.42)');
-      rg.addColorStop(1, 'rgba(24,16,48,.12)');
+      rg.addColorStop(0, 'rgba(0,0,0,.12)');
+      rg.addColorStop(1, 'rgba(0,0,0,.03)');
       g.fillStyle = rg;
       g.beginPath();
       g.arc(m.x, m.y, m.r, 0, 7);
       g.fill();
-      g.strokeStyle = 'rgba(24,16,48,.55)';
-      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(0,0,0,.2)';
+      g.lineWidth = 2;
       g.setLineDash([6, 8]);
       g.beginPath();
       g.arc(m.x, m.y, m.r, 0, 7);
@@ -1462,8 +1481,8 @@
       for (let i = 0; i < 3; i++) {
         const ph = (T / 1.6 + i / 3) % 1,
           r = MAGNET.core + (m.r - MAGNET.core) * ph; // rings move outward: the magnet pushes visitors away
-        g.strokeStyle = `rgba(24,16,48,${0.45 * Math.sin(ph * Math.PI)})`;
-        g.lineWidth = 3;
+        g.strokeStyle = `rgba(0,0,0,${0.16 * Math.sin(ph * Math.PI)})`;
+        g.lineWidth = 2;
         g.beginPath();
         g.arc(m.x, m.y, r, 0, 7);
         g.stroke();
@@ -1658,26 +1677,18 @@
       g.stroke();
     }
   }
-  // the case name next to each paper block (on the block itself it would be under the paper)
+  // versions B-E: the case name in a small dark label under each stand
   function drawCaseTags() {
-    if (!window.CAM || !showCaseName()) return; // version A: no cases
-    for (const w of CAM.wallList()) {
-      const c = CASES[caseFor(w)];
-      let nx = -Math.sin(w.ar),
-        ny = Math.cos(w.ar);
-      if (ny > 0) {
-        nx = -nx;
-        ny = -ny;
-      }
-      const d = w.hh + 20,
-        tx = w.x + nx * d,
-        ty = w.y + ny * d;
+    if (!showCaseName()) return; // version A: no cases
+    for (const c of CPS) {
+      const name = CASES[MET[c.m].cs].n,
+        ty = c.y + c.r + 10 + 16;
       g.font = `800 ${13 * UI}px ${FONT}`;
-      const tw = g.measureText(c.n).width + 16 * UI;
-      rr(tx - tw / 2, ty - 11 * UI, tw, 22 * UI, 11 * UI);
+      const tw = g.measureText(name).width + 16 * UI;
+      rr(c.x - tw / 2, ty - 11 * UI, tw, 22 * UI, 11 * UI);
       g.fillStyle = 'rgba(43,30,74,.9)';
       g.fill();
-      text(c.n, tx, ty + 1, 13, C.sun, 800);
+      text(name, c.x, ty + 1, 13, C.sun, 800);
     }
   }
   function drawFences() {
@@ -1693,7 +1704,6 @@
       g.fillStyle = f.out ? C.red : C.fence;
       rr(-f.hw, -f.hh, f.hw * 2, f.hh * 2, 6);
       g.fill();
-      if (f.cs != null && showCaseName()) text(CASES[f.cs].n, 0, 1, 13, C.ink, 800, 'center', f.hw * 2 - 10);
       g.restore();
       if (f === sel && !f.out) {
         const [hx, hy] = handle(f);
@@ -2073,10 +2083,10 @@
     g.lineTo(mx + 9, by - 26);
     g.closePath();
     g.fill();
-    // versions D and E: a look back at the cases your fences were (the ones you used first)
+    // versions D and E: a look back at the cases the stands were (the ones visitors reached first)
     const ly = y + 212;
     if (recap) {
-      text('Jouw hekken waren echte cases van Enversed Studios', W / 2, ly, 20, C.sun, 800, 'center', w - 60);
+      text('De stands waren echte cases van Enversed Studios', W / 2, ly, 20, C.sun, 800, 'center', w - 60);
       const shown = [...usedCases];
       for (const k of CASES.keys()) if (!shown.includes(k)) shown.push(k);
       shown.slice(0, 4).forEach((k, i) => {
@@ -2138,11 +2148,16 @@
     drawCaseTags();
     let calibrating = false;
     if (window.CAM) {
-      const cl = camLayer.getContext('2d');
-      cl.clearRect(0, 0, W, H);
-      CAM.draw(cl, performance.now());
       calibrating = CAM.state().calibrating;
-      if (!calibrating) g.drawImage(camLayer, 0, 0);
+      if (!calibrating) {
+        g.save();
+        CAM.draw(g, performance.now()); // block outlines straight onto the field
+        g.restore();
+      } else {
+        const cl = camLayer.getContext('2d');
+        cl.clearRect(0, 0, W, H);
+        CAM.draw(cl, performance.now());
+      }
     }
     if (phase === 'dusk' || phase === 'night') {
       g.fillStyle = `rgba(255,120,40,${phase === 'dusk' ? Math.min(0.25, phaseT / 8) : 0})`;
@@ -2214,7 +2229,7 @@
   <div class="row"><span>Verdwaald</span><b>${r.lost}</b></div>
   ${r.mag ? `<div class="row"><span>Omgeleid door een magneet</span><b>${r.mag}</b></div>` : ''}
   ${r.meters ? `<h3>Festivalmeters</h3>${METERS.map(([k, n, col]) => bar(k, n, col)).join('')}` : ''}
-  ${showCaseRecap() ? `<h3>Jouw hekken waren echte cases van Enversed Studios</h3><ul>${CASES.map((c) => `<li><b>${esc(c.n)}</b> (${esc(c.w)}): ${esc(c.r)}</li>`).join('')}</ul>` : ''}
+  ${showCaseRecap() ? `<h3>De stands waren echte cases van Enversed Studios</h3><ul>${CASES.map((c) => `<li><b>${esc(c.n)}</b> (${esc(c.w)}): ${esc(c.r)}</li>`).join('')}</ul>` : ''}
   <button class="go" data-go="spelen">Verder spelen</button>`;
   }
   function showTab(t) {
@@ -2240,8 +2255,18 @@
     if (b) showTab(b.dataset.go);
   });
   // One frame, called by Phaser from FestivalScene.update(): game rules (only on the Spelen tab), then drawing into `view`.
+  // Fixed small steps: visitors move and bounce the same on a slow computer (a slow frame is caught up in steps of
+  // at most 1/60 s instead of one big jump, which made visitors stutter and sometimes slip through a block).
+  const STEP = 1 / 60;
   function tick(dt) {
-    if (tab === 'spelen') update(Math.min(0.05, dt));
+    if (tab === 'spelen') {
+      let rest = Math.min(0.1, Math.max(0, dt));
+      while (rest > 1e-6) {
+        const s = Math.min(STEP, rest);
+        update(s);
+        rest -= s;
+      }
+    }
     frame();
   }
   window.FC_ENGINE = { view, W, H, tick };
