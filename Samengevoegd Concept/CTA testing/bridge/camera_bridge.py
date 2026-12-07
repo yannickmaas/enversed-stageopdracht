@@ -39,8 +39,7 @@ SEND_HZ = 30              # maximum number of messages per second to the browser
 
 # Original detection values for the white test object.
 BRIGHTNESS_MIN = 200
-SATURATION_MAX = 70        # was 145: the brightly lit green field (S ~95, V ~200) passed as "white" and merged with
-                           # blocks into ghost shapes. Paper blocks are caught by the strip range below (salmon/orange).
+SATURATION_MAX = 145
 MIN_AREA = 3000
 MAX_AREA = 150000
 SOLIDITY_MIN = 0.70
@@ -194,6 +193,9 @@ LOCK_V_DIFF_MAX = 45         # a locked block keeps its look: brightness (V) and
 LOCK_S_DIFF_MAX = 55         # rectangle may differ at most this much from the moment it was locked
 LOCK_STANDOUT_AT_LOCK = 0.5  # when locking, the block must stand out this clearly from the field around it
 LOCK_MAX_UNSEEN_S = 5.0      # a locked block that is not really detected for this long is released anyway (no ghosts)
+OVERLAP_IN = 0.2             # paper blocks cannot lie inside each other: a shape that overlaps a block (more than 20% of
+                             # the short side into it) is the same block seen again (another colour profile, another
+                             # angle, a glare edge), not a new block. Blocks lying against each other are fine.
 
 WINDOW_CAMERA = "People Manager - Camera"
 WINDOW_MASK = "Detection Mask"
@@ -1041,6 +1043,29 @@ class ChipTracker:
                 "heading": heading, "held": t["last"] < now, "box": t.get("box", (0, 0, 0, 0)), "area": np.pi * t["r"] ** 2}
 
 
+def rects_overlap(a, b):
+    """Do two rotated rectangles (cx, cy, L, S, th in degrees) overlap? Separating axis test; both are shrunk by
+    OVERLAP_IN of their short side first, so blocks lying against each other do not count."""
+    def shrunk(r):
+        cx, cy, L, S, th = r
+        d = OVERLAP_IN * min(L, S)
+        t = np.radians(th)
+        return cx, cy, max(1.0, L / 2 - d), max(1.0, S / 2 - d), np.cos(t), np.sin(t)
+    ax_, ay_, ahw, ahh, ac, as_ = shrunk(a)
+    bx_, by_, bhw, bhh, bc, bs = shrunk(b)
+    dx, dy = bx_ - ax_, by_ - ay_
+    for ux, uy in ((ac, as_), (-as_, ac), (bc, bs), (-bs, bc)):
+        ra = ahw * abs(ac * ux + as_ * uy) + ahh * abs(-as_ * ux + ac * uy)
+        rb = bhw * abs(bc * ux + bs * uy) + bhh * abs(-bs * ux + bc * uy)
+        if abs(dx * ux + dy * uy) > ra + rb:
+            return False
+    return True
+
+
+def _track_rect(t):
+    return (t["cx"], t["cy"], t["L"], t["S"], t["th"])
+
+
 class BlockTracker:
     """Stable white blocks: same confirm/hold rules as the chips, smoothed rectangle
     (center, sides, orientation with 180-degree symmetry)."""
@@ -1050,7 +1075,11 @@ class BlockTracker:
         self.next_id = 1
 
     def update(self, detections, now, mask=None, hsv=None):
-        dets = [d for d in detections if d.get("rect")]
+        dets = []
+        # the same block found twice (two colour profiles, or a second shape at another angle): keep the biggest
+        for d in sorted((d for d in detections if d.get("rect")), key=lambda d: d["rect"][2] * d["rect"][3], reverse=True):
+            if not any(rects_overlap(d["rect"], e["rect"]) for e in dets):
+                dets.append(d)
         used, matched = set(), {}
         pairs = sorted(((np.hypot(d["rect"][0] - t["cx"], d["rect"][1] - t["cy"]), i, j)
                         for i, d in enumerate(dets) for j, t in enumerate(self.tracks)), key=lambda p: p[0])
@@ -1063,6 +1092,9 @@ class BlockTracker:
         for i, d in enumerate(dets):
             cx, cy, L, S, th = d["rect"]
             if i not in matched:
+                # inside (or over) a block that is already there: that block seen again, not a new one
+                if any(rects_overlap(d["rect"], _track_rect(t)) for t in self.tracks):
+                    continue
                 self.tracks.append({"id": self.next_id, "cx": cx, "cy": cy, "L": L, "S": S, "th": th,
                                     "hits": 1, "last": now, "box": d["box"], "still": now, "locked": False,
                                     "n_still": 0, "seen_still": 0})

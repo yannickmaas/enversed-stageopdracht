@@ -21,7 +21,7 @@
   // document (ResearchDoc ch. 07). Following its principles 'Mechanic With Purpose' and 'Experience the Expertise',
   // a case is not explained in text: the fence does what the case is about, so you feel it instead of reading it.
   //   Sendcloud (Delivery Dash, power-ups)        -> Boost!     the visitor walks faster for a moment
-  //   Alpheios (cleanroom: see good and wrong)    -> Schoon!    a sparkle and +1 coin
+  //   Alpheios (cleanroom: see good and wrong)    -> Schoon!    a sparkle and the Onderhoud meter goes up
   //   Windpark Krammer (360° tour of a turbine)   -> Rugwind!   a gust carries the visitor further
   //   Midpoint Brabant (VR truck inspection)      -> Gekeurd ✓  the visitor is checked for a moment, then goes on
   // The effects are the same in every CTA version (equal gameplay); only how much of the case you see differs.
@@ -189,12 +189,9 @@
   // Stands (the checkpoints): every stand a visitor passes adds to the meter of that stand and gives points.
   // fill (for the stats): 0 stands = leeg, 1-2 = halfvol, all 3 = vol.
   const R_CP = 42,
-    R_BIG = 58, // an expanded stand (bought with coins) is bigger and easier to reach
-    STAND_COINS = 3, // festival coins a visitor pays at a stand
-    STAGE_COINS = 5, // ... and at the finish
-    UPGRADE_COST = 30, // start of Zaterdag/Zondag: with this much in the till a stand is expanded automatically
-    STAND_GAIN = 4; // meter % per visitor at a stand (a good weekend ends around 70-80%)
-  // The four stands (kind, name, colour, stand). Not white, grey or salmon: the camera would see those as blocks.
+    STAND_GAIN = 4, // meter % per visitor at a stand (a good weekend ends around 70-80%)
+    CLEAN_GAIN = 2; // meter % per visitor at a stand (a good weekend ends around 70-80%)
+  // The four meters, each with the colour and name of its stand (kind, meter, colour, stand). Not white, grey or salmon: the camera would see those as blocks.
   const METERS = [
     ['onderhoud', 'Onderhoud', '#8C6BC8', 'Schoonmaak'],
     ['sfeer', 'Sfeer', '#E0337A', 'Bar'],
@@ -218,7 +215,7 @@
   function setLevel(i) {
     L = i;
     LV = LEVELS[i];
-    CPS = LV.cps.map(([x, y], k) => ({ x, y, k, m: LV.st[k], flash: -9, r: bigStands.has(LV.st[k]) ? R_BIG : R_CP }));
+    CPS = LV.cps.map(([x, y], k) => ({ x, y, k, m: LV.st[k], flash: -9, r: R_CP }));
     MAGS = LV.mags.map(([x, y, r]) => ({ x, y, r }));
     GATE = LV.gate;
     STAGE = LV.stage;
@@ -228,8 +225,7 @@
     OBST = LV.obst.map((o) => ({ ...o, mover: o.mover ? { ...o.mover } : null }));
     SPOTS = Object.entries(LV.spots).map(([id, [x, y]]) => ({ id, x, y, ...SPOT_TXT[id] }));
   }
-  let bigStands = new Set(), // stands expanded with coins this weekend
-    DARK = []; // power failure zones (weak Elektriciteit): dark, visitors walk slowly there
+  let DARK = []; // power failure zones (weak Elektriciteit): dark, visitors walk slowly there
   setLevel(0);
   let CHOICES = [
     { t: 'De generator had geen brandstof meer', ok: false },
@@ -329,7 +325,7 @@
   function logDay() {
     try {
       const log = JSON.parse(localStorage.getItem('fc_cta_log') || '[]');
-      log.push({ tijd: new Date().toISOString(), versie: CTA, dag: LV.name, bezoekers: stats.sent, score: stats.score, munten: earned,
+      log.push({ tijd: new Date().toISOString(), versie: CTA, dag: LV.name, bezoekers: stats.sent, meters: meterAvg(),
         niveau: TIERS[tierOf(weekendSent + stats.sent)][1], podium: stats.arrived, verdwaald: stats.lost, stands: stats.visits });
       localStorage.setItem('fc_cta_log', JSON.stringify(log));
     } catch (e) {}
@@ -337,7 +333,7 @@
   function downloadLog() {
     let log = [];
     try { log = JSON.parse(localStorage.getItem('fc_cta_log') || '[]'); } catch (e) {}
-    const cols = ['tijd', 'versie', 'dag', 'bezoekers', 'score', 'munten', 'niveau', 'podium', 'verdwaald', 'stands'];
+    const cols = ['tijd', 'versie', 'dag', 'bezoekers', 'meters', 'niveau', 'podium', 'verdwaald', 'stands'];
     const csv = [cols.join(';')].concat(log.map((r) => cols.map((c) => String(r[c] ?? '').replace(/;/g, ',')).join(';'))).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
@@ -369,46 +365,31 @@
   }
 
   let dayStats = null,
-    coins = 0, // in the till now
-    earned = 0, // earned this weekend
-    spent = 0,
-    standCoins = {}, // earned per stand this weekend
-    weekendScore = 0,
     weekendSent = 0, // visitors needed this weekend (fewer = better)
     dayLog = [],
     weekendStart = 0,
     prevVerdict = null,
     tip = null; // idle screen: the open '?' explanation
-  function earn(n, m) {
-    stats.pts += n; // the day's score = the coins earned that day
-    coins += n;
-    earned += n;
-    if (m) standCoins[m] = (standCoins[m] || 0) + n;
-  }
-  // Start of Zaterdag/Zondag: the festival invests its coins by itself (no choice screen): the weakest stand of
-  // today that is not expanded yet gets bigger, if there are enough coins in the till.
-  function invest() {
-    const cand = [...new Set(LV.st)].filter((m) => !bigStands.has(m)).sort((a, b) => (standCoins[a] || 0) - (standCoins[b] || 0));
-    if (!cand.length) return null;
-    if (coins < UPGRADE_COST) return `Nog ${UPGRADE_COST - coins} munten nodig om een stand uit te breiden.`;
-    coins -= UPGRADE_COST;
-    spent += UPGRADE_COST;
-    bigStands.add(cand[0]);
-    return `${UPGRADE_COST} munten geïnvesteerd: de ${MET[cand[0]].stand} is uitgebreid.`;
-  }
+  // Full meters make the festival grow, visibly (drawGrowth): at 50% and at 75%
+  const GROW = {
+    sfeer: ['confetti bij het podium!', 'het podium is een groot feest!'],
+    stroom: ['de lichtjes branden!', 'spotlights op het podium!'],
+    onderhoud: ['prullenbakken bij de stands!', 'bloembakken bij de ingang!'],
+    veilig: ['stewards bij de ingang!', 'stewards bij de magneet!'],
+  };
   let armed = false, // the current day counts (there was activity in it)
     dayStart = 0;
   const counting = () => phase === 'day' && armed;
-  // The problem of the next day comes from the stand that got the fewest visitors this weekend.
+  // The problem of the next day comes from the weakest meter: the festival feels what you neglected.
   const CONS = {
-    onderhoud: ['Te weinig bij de Schoonmaak', 'Er ligt modder op het terrein.'],
-    veilig: ['Te weinig bij de EHBO', 'Geen stewards: de magneet duwt harder en verder.'],
-    stroom: ['Te weinig bij de Stroomkast', 'Stroomstoring: in het donker lopen bezoekers langzaam.'],
-    sfeer: ['Te weinig bij de Bar', 'Er staat een rij die de doorgang blokkeert.'],
+    onderhoud: ['Te weinig onderhoud', 'Er ligt modder op het terrein.'],
+    veilig: ['Te weinig veiligheid', 'Geen stewards: de magneet duwt harder en verder.'],
+    stroom: ['Te weinig elektriciteit', 'Stroomstoring: in het donker lopen bezoekers langzaam.'],
+    sfeer: ['Te weinig sfeer', 'Er staat een rij die de doorgang blokkeert.'],
   };
   let testMeters = null; // tests only (window.__fc.sim)
   function consequence() {
-    const weak = METERS.map(([k]) => k).reduce((a, k) => ((standCoins[k] || 0) < (standCoins[a] || 0) ? k : a));
+    const weak = METERS.map(([k]) => k).reduce((a, k) => (meters[k] < meters[a] ? k : a));
     const [x, y] = freeSpot();
     if (weak === 'onderhoud') MUD.push({ x, y, rx: 110, ry: 44 });
     if (weak === 'veilig') MAGS.forEach((m) => (m.r = Math.round(m.r * 1.3)));
@@ -426,17 +407,15 @@
       if (newWeekend) {
         nextVariant(); // a new player: next version when rotating
         resetMeters();
-        if (testMeters) Object.assign(standCoins, testMeters); // tests: visits per stand
-        resetCoins();
+        if (testMeters) Object.assign(meters, testMeters); // tests: start values of the meters
+        resetCases();
         weekendStart = T;
-        weekendScore = 0;
         weekendSent = 0;
         dayLog = [];
         prevVerdict = null;
       }
       const day = lvl ?? (newWeekend ? 0 : L);
       LV = LEVELS[day];
-      const bought = day > 0 ? invest() : null; // before setLevel: an expanded stand is built bigger
       setLevel(day);
       reset();
       pickGate();
@@ -450,13 +429,12 @@
         prevVerdict ? `${prevVerdict} · ${t}` : t,
           (cons ? `${cons.t}: ${cons.s.charAt(0).toLowerCase() + cons.s.slice(1)} ` : '') +
           sub +
-          (bought ? ' ' + bought : '') +
           (armed ? '' : TOUCH_FENCES ? ' Tik om verder te spelen.' : ' Verleg een blok om verder te spelen.'),
         cons ? 7 : 3.6,
       );
     }
     if (p === 'attract') {
-      resetCoins();
+      resetCases();
       setLevel(0);
       resetMeters();
       reset();
@@ -468,13 +446,10 @@
     finishAt = 0,
     cause = 'voertuig',
     nightLen = 40;
-  function resetCoins() {
+  function resetCases() {
     usedCases = new Set();
     casePopAt = {};
     caseNext = (Math.random() * CASES.length) | 0;
-    coins = earned = spent = 0;
-    standCoins = {};
-    bigStands = new Set();
   }
   function resetMeters() {
     meters = { onderhoud: 20, sfeer: 20, veilig: 20, stroom: 20 }; // the festival still has to be built
@@ -770,7 +745,7 @@
             if (c.fx === 'clean') p.sparkT = 0.8;
             if (counting()) {
               usedCases.add(o.cs);
-              if (c.fx === 'clean') earn(1);
+              if (c.fx === 'clean') meters.onderhoud = Math.min(100, meters.onderhoud + CLEAN_GAIN); // Schoon!: onderhoud
               if (T - (casePopAt[o.cs] ?? -99) > 2.5) {
                 casePopAt[o.cs] = T;
                 // a short shout, readable at a glance: A and B only the effect, from C on with the client's name
@@ -907,10 +882,13 @@
           p.taken.add(c.k);
           c.flash = T;
           if (!p.auto && counting()) {
-            // a visitor at a stand pays festival coins
+            // a visitor at a stand builds the festival: that stand's meter goes up
             stats.visits++;
-            earn(STAND_COINS, c.m);
-            pop(c.x, c.y - c.r - 24, `${MET[c.m].stand} ${p.taken.size}/3 · +${STAND_COINS} munten`, MET[c.m].col);
+            const was = meters[c.m];
+            meters[c.m] = Math.min(100, meters[c.m] + STAND_GAIN);
+            for (const lim of [50, 75])
+              if (was < lim && meters[c.m] >= lim) pop(W / 2, 140, `${MET[c.m].n} ${lim}%: ${GROW[c.m][lim === 50 ? 0 : 1]}`, MET[c.m].col);
+            pop(c.x, c.y - c.r - 24, `${MET[c.m].stand} ${p.taken.size}/3 · ${MET[c.m].n} +${STAND_GAIN}`, MET[c.m].col);
           }
         }
       }
@@ -941,7 +919,6 @@
           const st = fillOf(p);
           stats.arrived++;
           stats.fill[st]++;
-          earn(STAGE_COINS);
           pop(
             p.stand[0],
             STAGE.y - 14,
@@ -1248,12 +1225,11 @@
     return { k: 'beter', t: 'Kan beter', tip: `Pas na ${n} bezoekers. Leid de route langs alle 3 stands voordat er veel bezoekers zijn.`, col: C.red };
   }
   function finish() {
-    stats.score = stats.pts; // coins earned this day
     logDay();
     lastResult = {
       day: LV.name,
-      score: stats.score,
       sent: stats.sent,
+      meters: { ...meters },
       arrived: stats.arrived,
       lost: stats.lost,
       fill: [...stats.fill],
@@ -1264,7 +1240,6 @@
     try {
       localStorage.setItem('fc_last', JSON.stringify(lastResult));
     } catch (e) {}
-    weekendScore += stats.score;
     dayStats = { ...stats, cpf: CPS.map((c) => c.flash > 0) }; // for tests (window.__fc.sim)
     const vd = verdict(lastResult);
     prevVerdict = `${LV.name}: ${vd.t}`;
@@ -1541,10 +1516,11 @@
     const t = [
       { x: GATE.x + 84, y: 118, t: 'Ingang', s: 'Hier komen de bezoekers binnen, één voor één.' },
       { x: STAGE.x + STAGE.w - 8, y: STAGE.y - 74, t: 'Finish: het hoofdpodium', s: 'Breng genoeg bezoekers hierheen om de dag te halen.' },
-      ...CPS.map((c) => ({ x: c.x + c.r + 6, y: c.y - c.r - 6, t: `${MET[c.m].stand}`, s: `Een stand. Breng een bezoeker langs alle 3 de stands naar de finish. Elke bezoeker betaalt hier ${STAND_COINS} munten.` })),
+      ...CPS.map((c) => ({ x: c.x + c.r + 6, y: c.y - c.r - 6, t: `${MET[c.m].stand}`, s: `Een stand. Elke bezoeker die hier langskomt, vult de meter ${MET[c.m].n}. Breng een bezoeker langs alle 3 de stands naar de finish.` })),
       ...MAGS.map((m) => ({ x: m.x - 30, y: m.y - 30, t: 'Magneet', s: 'Duwt bezoekers opzij en stuurt ze een andere kant op. Bouw er een route omheen.' })),
       { x: OBST[0].x + OBST[0].hw - 4, y: OBST[0].y - OBST[0].hh - 4, t: 'Obstakel', s: 'Bezoekers botsen ertegen en lopen eromheen.' },
-      { x: W / 2 + 70, y: 62, t: 'Doel', s: 'Een dag is klaar als één bezoeker langs alle 3 stands naar de finish is gelopen. Hoe minder bezoekers je nodig hebt, hoe beter.' },
+      { x: W - 40, y: 106, t: 'Festivalmeters', s: 'Elke stand vult zijn eigen meter. Volle meters laten het festival groeien; de zwakste meter geeft de volgende dag een probleem.' },
+      { x: W / 2 + 110, y: 37, t: 'Doel', s: 'Een dag is klaar als één bezoeker langs alle 3 stands naar de finish is gelopen. Hoe minder bezoekers je nodig hebt, hoe beter.' },
       { x: W - 70, y: H - 120, t: TOUCH_FENCES ? 'Hekken' : 'Blokken', s: (TOUCH_FENCES ? 'Tik op het veld voor een hek.' : 'Leg een blok op het scherm: dat wordt een hek.') + ' Bezoekers ketsen erop af.' },
     ];
     return t;
@@ -1746,22 +1722,109 @@
       }
     }
   }
-  // a festival coin, drawn (no emoji: not every computer has the coin emoji); yellow, not white or grey (camera)
-  function drawCoin(x, y, r = 10) {
-    g.fillStyle = '#C98A12';
-    g.beginPath();
-    g.arc(x, y, r, 0, 7);
+  // What the full meters add to the field (no white or grey: the camera would see it as a block)
+  function drawGrowth() {
+    const sf = meters.sfeer,
+      st = meters.stroom,
+      on = meters.onderhoud,
+      vl = meters.veilig;
+    // Elektriciteit 75%: spotlights from the stage (coloured, translucent)
+    if (st >= 75)
+      for (let i = 0; i < 3; i++) {
+        const a = Math.sin(T * 1.2 + i * 2) * 0.35,
+          x0 = STAGE.x + 40 + i * 75,
+          y0 = STAGE.y + 4;
+        g.fillStyle = ['rgba(224,51,122,.16)', 'rgba(25,179,166,.16)', 'rgba(255,201,74,.16)'][i];
+        g.beginPath();
+        g.moveTo(x0, y0);
+        g.lineTo(x0 + Math.sin(a - 0.18) * 260, y0 - Math.cos(a - 0.18) * 260);
+        g.lineTo(x0 + Math.sin(a + 0.18) * 260, y0 - Math.cos(a + 0.18) * 260);
+        g.closePath();
+        g.fill();
+      }
+    // Onderhoud 50%: bins next to the stands; 75%: flower boxes at the entrance
+    if (on >= 50)
+      for (const c of CPS) {
+        const bx = c.x - c.r - 20,
+          by = c.y + c.r - 4;
+        g.fillStyle = '#5B3FA0';
+        rr(bx - 8, by - 10, 16, 20, 4);
+        g.fill();
+        g.fillStyle = '#8C6BC8';
+        g.fillRect(bx - 9, by - 12, 18, 4);
+      }
+    if (on >= 75)
+      for (const dx of [-110, 110]) {
+        g.fillStyle = '#7A4A2A';
+        rr(GATE.x + dx - 30, 150, 60, 16, 5);
+        g.fill();
+        for (let i = 0; i < 5; i++) {
+          g.fillStyle = ['#E0337A', '#FFC94A', '#8C6BC8', '#E0337A', '#19B3A6'][i];
+          g.beginPath();
+          g.arc(GATE.x + dx - 22 + i * 11, 148, 5, 0, 7);
+          g.fill();
+        }
+      }
+    // Veiligheid 50%: stewards at the entrance; 75%: also at the magnet
+    const steward = (x, y) => {
+      g.fillStyle = '#FFC94A';
+      rr(x - 7, y - 6, 14, 14, 4);
+      g.fill();
+      g.fillStyle = '#E8453C';
+      g.fillRect(x - 7, y - 1, 14, 3);
+      g.fillStyle = '#F3C9A4';
+      g.beginPath();
+      g.arc(x, y - 11, 5.5, 0, 7);
+      g.fill();
+    };
+    if (vl >= 50) {
+      steward(GATE.x - 80, 170);
+      steward(GATE.x + 80, 170);
+    }
+    if (vl >= 75) for (const m of MAGS) steward(m.x - m.r * 0.7, m.y - m.r * 0.7);
+    // Sfeer 50%: confetti over the stage; 75%: lots of it
+    if (sf >= 50) {
+      const n = sf >= 75 ? 46 : 18;
+      for (let i = 0; i < n; i++) {
+        const x = STAGE.x + 10 + ((i * 53 + T * 30 * (1 + (i % 3))) % (STAGE.w - 20)),
+          y = STAGE.y - 70 + ((i * 37 + T * 60 * (1 + (i % 2))) % (STAGE.h + 60));
+        g.fillStyle = ['#E0337A', '#FFC94A', '#19B3A6', '#8C6BC8'][i % 4];
+        g.save();
+        g.translate(x, y);
+        g.rotate(T * 3 + i);
+        g.fillRect(-3, -2, 6, 4);
+        g.restore();
+      }
+    }
+  }
+  function drawMeters() {
+    rr(16, 62, W - 32, 30, 12);
+    g.fillStyle = 'rgba(43,30,74,.78)';
     g.fill();
-    g.fillStyle = C.sun;
-    g.beginPath();
-    g.arc(x, y, r * 0.78, 0, 7);
-    g.fill();
-    text('F', x, y + 0.5, r * 1.1, '#9A6A0C', 800);
+    METERS.forEach(([k, name, col], i) => {
+      // each meter in the colour of its stand, with its name (no emoji)
+      const x0 = 26 + i * 188,
+        v = meters[k] / 100;
+      g.fillStyle = col;
+      g.beginPath();
+      g.arc(x0 + 7, 77, 6, 0, 7);
+      g.fill();
+      text(name, x0 + 17, 78, 14, C.paper, 700, 'left', 84);
+      rr(x0 + 104, 72, 72, 12, 6);
+      g.fillStyle = 'rgba(255,255,255,.18)';
+      g.fill();
+      if (v > 0) {
+        rr(x0 + 104, 72, 72 * v, 12, 6);
+        g.fillStyle = col;
+        g.fill();
+      }
+    });
   }
   function drawHud() {
     rr(16, 14, W - 32, 44, 14);
     g.fillStyle = 'rgba(43,30,74,.86)';
     g.fill();
+    drawMeters();
     if (phase === 'attract') {
       text(`☀ ${LV.name}`, 36, 37, 20, C.paper, 800, 'left');
       text('Wie helpt de crew?', W - 36, 37, 18, C.sun, 800, 'right', 300);
@@ -1795,8 +1858,6 @@
         g.fill();
       });
       text('→ 🏁', W / 2 + 4, 37, 18, done ? '#7BD389' : C.sun, 800, 'left');
-      drawCoin(W / 2 + 100, 36, 11);
-      text(`${coins}`, W / 2 + 118, 37, 20, C.sun, 800, 'left', 90);
       text(
         !TOUCH_FENCES ? `Blokken ${window.CAM ? CAM.wallList().length : 0}` : `Hekken ${MAX_FENCES - fences.length}/${MAX_FENCES}`,
         W - 36,
@@ -1982,7 +2043,7 @@
       recap = showCaseRecap(),
       hasCta = CTA === 'E',
       ctaH = 210,
-      bh = 300 + (recap ? 236 : 0) + (hasCta ? ctaH + 24 : 96),
+      bh = 366 + (recap ? 236 : 0) + (hasCta ? ctaH + 24 : 96),
       y = Math.max(100, (H - bh) / 2);
     rr(x, y, w, bh, 26);
     g.fillStyle = '#2B1E4A'; // dark: the camera must not see the card as a big white block
@@ -2025,7 +2086,7 @@
         text(c.r, x + 50, yy + 20, 15, '#D9D0F0', 500, 'left', w - 100);
       });
     }
-    // per day: visitors needed and the verdict; and the coins earned
+    // per day: visitors needed and the verdict; then the festival meters
     const my = recap ? ly + 32 + 4 * 46 + 14 : y + 226;
     dayLog.forEach((d, i) => {
       const cx = x + 40 + i * ((w - 80) / 3),
@@ -2033,11 +2094,21 @@
       text(d.day, cx + cw / 2, my - 6, 16, C.paper, 700, 'center', cw);
       text(`${d.sent} bezoeker${d.sent > 1 ? 's' : ''} · ${d.vd.t}`, cx + cw / 2, my + 18, 14, d.vd.col === C.red ? '#FF8A7A' : d.vd.k === 'goed' ? '#7BD389' : C.sun, 700, 'center', cw);
     });
-    const ct = `${earned} festivalmunten verdiend`;
-    g.font = `700 ${16 * UI}px ${FONT}`;
-    drawCoin(W / 2 - g.measureText(ct).width / 2 - 10, my + 48, 9);
-    text(ct, W / 2 + 6, my + 48, 16, '#D9D0F0', 700, 'center', w - 100);
-    if (hasCta) drawCta(x + 30, my + 74, w - 60, ctaH - 16);
+    // the meters, compact (2 x 2)
+    METERS.forEach(([k, name, col], i) => {
+      const cx = x + 40 + (i % 2) * ((w - 80) / 2),
+        yy = my + 58 + Math.floor(i / 2) * 34,
+        cw = (w - 80) / 2 - 20;
+      text(name, cx, yy, 16, C.paper, 700, 'left', 110);
+      rr(cx + 118, yy - 7, cw - 170, 14, 7);
+      g.fillStyle = 'rgba(255,255,255,.15)';
+      g.fill();
+      rr(cx + 118, yy - 7, (cw - 170) * (meters[k] / 100), 14, 7);
+      g.fillStyle = col;
+      g.fill();
+      text(`${meters[k]}%`, cx + cw, yy, 16, C.paper, 800, 'right', 50);
+    });
+    if (hasCta) drawCta(x + 30, my + 140, w - 60, ctaH - 16);
     const left = Math.max(0, Math.ceil(END_S() - phaseT));
     text(`Over ${left} s gaan de poorten weer open`, W / 2, y + bh - 30, 17, '#B6ABD3', 600, 'center', w - 60);
   }
@@ -2060,8 +2131,9 @@
   function frame() {
     g.clearRect(0, 0, W, H);
     drawTerrain();
-    drawLights(phase !== 'dusk' && phase !== 'night');
+    drawLights(meters.stroom >= 50); // Elektriciteit 50%: the string lights burn
     for (const p of people) drawPerson(p);
+    drawGrowth();
     drawFences();
     drawCaseTags();
     let calibrating = false;
@@ -2113,17 +2185,18 @@
   const esc = (t) =>
     String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   function uitlegHTML() {
-    const stands = METERS.map(([, , col, st]) => `<li><b style="color:${col}">${st}</b></li>`).join('');
+    const stands = METERS.map(([, n, col, st]) => `<li><b style="color:${col}">${st}</b> vult de meter <b>${n}</b>.</li>`).join('');
     return `<h2>Jij bent de crewleider</h2>
   <p>Het festival moet nog opgebouwd worden. In drie dagen (vrijdag, zaterdag, zondag) komen er bezoekers binnen bij de <b>ingang</b>.
   ${TOUCH_FENCES ? 'Tik op het veld voor een <b>hek</b>' : 'Leg <b>blokken</b> op het scherm: dat zijn je hekken'}. Bezoekers ketsen erop af,
   zo bouw je een route.</p>
   <ol><li>Een dag is klaar zodra <b>één bezoeker</b> langs alle 3 de <b>stands</b> naar de <b>finish</b> 🏁 bij het hoofdpodium is gelopen. Hoe minder bezoekers je daarvoor nodig hebt, hoe beter.</li>
-  <li>Elke bezoeker betaalt ${STAND_COINS} <b>festivalmunten</b> bij een stand en ${STAGE_COINS} bij de finish.</li>
+  <li>Elke stand vult zijn eigen <b>meter</b>: elke bezoeker die langskomt, laat die meter stijgen.</li>
   <li>Een <b>magneet</b> duwt bezoekers opzij en stuurt ze een andere kant op. Bouw er een route omheen.</li>
-  <li>Na elke dag gaat het spel meteen door met de volgende dag. Elke dag komt er één probleem bij, bij de stand waar de minste bezoekers kwamen: modder (Schoonmaak), een sterkere magneet (EHBO), een stroomstoring (Stroomkast) of een rij (Bar).</li>
-  <li>Aan het begin van zaterdag en zondag investeert het festival zelf: met ${UPGRADE_COST} munten in kas wordt de minst bezochte stand van die dag uitgebreid (groter, dus makkelijker te halen).</li></ol>
-  <h3>De stands</h3><ul>${stands}</ul>
+  <li>Na elke dag gaat het spel meteen door met de volgende dag. Elke dag komt er één probleem bij, van je zwakste meter.</li></ol>
+  <h3>De stands en meters</h3><ul>${stands}</ul>
+  <p>Hoe voller een meter, hoe meer het festival groeit: bij 50% en 75% verandert het terrein (confetti, lichtjes en spotlights, prullenbakken en bloembakken, stewards).
+  De <b>zwakste meter</b> bepaalt het probleem van de volgende dag: te weinig onderhoud geeft modder, te weinig veiligheid een sterkere magneet, te weinig elektriciteit een stroomstoring en te weinig sfeer een rij die in de weg staat.</p>
   <p>Na zondag zie je hoeveel bezoekers je het hele weekend nodig had: van Topfestival (weinig) tot Buurtfeestje (veel).</p>
   <button class="go" data-go="spelen">Spelen</button>`;
   }
@@ -2132,12 +2205,15 @@
     if (!r)
       return `<h2>Nog geen resultaat</h2><p>Speel eerst een festivaldag; daarna zie je hier hoe het ging.</p><button class="go" data-go="spelen">Spelen</button>`;
     const vd = verdict(r);
-    return `<h2>${esc(r.day)}</h2><div class="big">${r.score} festivalmunten</div>
+    const bar = (k, n, col) =>
+      !r.meters || r.meters[k] == null ? '' : `<div class="row"><span><i class="dot" style="background:${col}"></i> ${n}</span><b>${r.meters[k]}%</b></div><div class="bar"><i style="width:${r.meters[k]}%;background:${col}"></i></div>`;
+    return `<h2>${esc(r.day)}</h2><div class="big">${r.sent ?? '–'} bezoekers nodig</div>
   <p class="verdict ${vd.k}">${vd.t}</p><p class="tip">${esc(vd.tip)}</p>
   <div class="row"><span>Bezoekers nodig</span><b>${r.sent ?? '–'}</b></div>
   <div class="row"><span>Bij de finish</span><b>${r.arrived}</b></div>
   <div class="row"><span>Verdwaald</span><b>${r.lost}</b></div>
   ${r.mag ? `<div class="row"><span>Omgeleid door een magneet</span><b>${r.mag}</b></div>` : ''}
+  ${r.meters ? `<h3>Festivalmeters</h3>${METERS.map(([k, n, col]) => bar(k, n, col)).join('')}` : ''}
   ${showCaseRecap() ? `<h3>Jouw hekken waren echte cases van Enversed Studios</h3><ul>${CASES.map((c) => `<li><b>${esc(c.n)}</b> (${esc(c.w)}): ${esc(c.r)}</li>`).join('')}</ul>` : ''}
   <button class="go" data-go="spelen">Verder spelen</button>`;
   }
@@ -2226,9 +2302,7 @@
     },
     state: () => ({
       day: L,
-      coins,
-      earned,
-      big: [...bigStands],
+      meters: { ...meters },
       phase,
       phaseT,
       stats,

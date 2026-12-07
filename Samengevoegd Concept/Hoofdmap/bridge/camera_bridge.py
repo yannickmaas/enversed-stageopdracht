@@ -80,6 +80,21 @@ STRIP_S_MAX = 215           # was 175: on a bright green field (Zaterdag) paper 
 STRIP_V_MIN = 120
 REFERENCE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camera_reference.png")
 
+# Taught block colour (Shift + click on a block in the camera window; U = forget). The colour of a block depends on
+# the light (white paper turns salmon or deep red under the screen light). A taught colour is found by its hue, which
+# stays the same when the light gets brighter or darker; saturation and brightness may vary a lot. Teach the block
+# once more under other light (more Shift + clicks): every sample is added. Then only the shape decides: a rectangle
+# of about block size whose colour stands out from the field around it.
+REFERENCE_COLOR_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camera_reference_kleur.png")
+TEACH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "block_colour.json")
+TEACH_H_TOL = 8            # hue: at most this far from a sample (OpenCV hue 0..180, wraps around)
+TEACH_S_DROP = 90          # saturation: at least the sample minus this (and at least TEACH_S_MIN)
+TEACH_S_MIN = 50
+TEACH_V_FACTOR = 0.3       # brightness: at least this share of the sample (darker light) ...
+TEACH_V_MIN = 35           # ... and at least this; brighter is always fine
+TEACH_RING_HUE_MIN = 18    # the field right around a block must differ this much in hue ...
+TEACH_RING_SAT_MIN = 70    # ... or this much in saturation (a block of the same colour as the field is invisible)
+
 # Contours touching the edge of the camera frame are ignored.
 # Cause of the "cursor stuck in a corner": a bright window, lamp, light wall or
 # overexposed table edge at the frame border also passes the white filters and
@@ -554,6 +569,104 @@ def _block_context_check(contour, box, ctx):
     return None
 
 
+taught = {"samples": []}  # [h, s, v] of clicked block pixels
+ref_color = {"hsv": None}  # colour reference of the empty field (key B): coloured blocks are compared on colour
+
+
+def load_taught():
+    try:
+        with open(TEACH_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        taught["samples"] = [[int(v) for v in smp[:3]] for smp in data.get("samples", []) if len(smp) >= 3]
+        if taught["samples"]:
+            print(f"Aangeleerde blokkleur geladen ({len(taught['samples'])} monster(s), {os.path.basename(TEACH_FILE)}).")
+    except FileNotFoundError:
+        print("Nog geen aangeleerde blokkleur. Leg een blok neer en Shift + klik erop in het cameravenster.")
+    except (OSError, ValueError, TypeError) as e:
+        print(f"Let op: {os.path.basename(TEACH_FILE)} niet leesbaar ({e}).")
+
+
+def save_taught():
+    try:
+        with open(TEACH_FILE, "w", encoding="utf-8") as f:
+            json.dump({"samples": taught["samples"]}, f)
+    except OSError as e:
+        print(f"Kon {os.path.basename(TEACH_FILE)} niet opslaan: {e}")
+
+
+def teach_at(hsv, x, y):
+    """Add the colour of the block under (x, y) (median of a small patch) as a taught block colour."""
+    h_img, w_img = hsv.shape[:2]
+    x0, x1, y0, y1 = max(0, x - 5), min(w_img, x + 6), max(0, y - 5), min(h_img, y + 6)
+    patch = hsv[y0:y1, x0:x1].reshape(-1, 3).astype(np.int32)
+    if patch.size == 0:
+        return
+    # median hue around the circle (red sits around 0 and 180)
+    a = np.radians(patch[:, 0] * 2.0)
+    h = int(round(np.degrees(np.arctan2(np.sin(a).mean(), np.cos(a).mean())) / 2.0)) % 180
+    s, v = int(np.median(patch[:, 1])), int(np.median(patch[:, 2]))
+    if s < 25:
+        print(f"Blokkleur NIET aangeleerd: daar is (bijna) geen kleur (HSV {h}, {s}, {v}). Wit/grijs papier wordt al zonder aanleren herkend.")
+        return
+    taught["samples"].append([h, s, v])
+    save_taught()
+    print(f"Blokkleur aangeleerd: HSV ({h}, {s}, {v}) - {len(taught['samples'])} monster(s). U = vergeten.")
+
+
+def taught_mask(hsv):
+    mask = None
+    for h, s, v in taught["samples"]:
+        s_lo, v_lo = max(TEACH_S_MIN, s - TEACH_S_DROP), max(TEACH_V_MIN, int(v * TEACH_V_FACTOR))
+        lo, hi = h - TEACH_H_TOL, h + TEACH_H_TOL
+        spans = [(max(0, lo), min(179, hi))]
+        if lo < 0:
+            spans.append((180 + lo, 179))
+        if hi > 179:
+            spans.append((0, hi - 180))
+        for a, b in spans:
+            m = cv2.inRange(hsv, np.array((a, s_lo, v_lo), np.uint8), np.array((b, 255, 255), np.uint8))
+            mask = m if mask is None else cv2.bitwise_or(mask, m)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, KERNEL_OPEN)
+    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, KERNEL_CLOSE)
+
+
+def _taught_context_check(contour, box, hsv, ref=None, v_sensor=None):
+    """Why a shape in the taught colour is not a block, or None: the field right around it must clearly have another
+    colour (hue or saturation); with a reference image it must not belong to the empty field."""
+    x, y, w, h = box
+    H_, W_ = hsv.shape[:2]
+    pad = max(6, int(0.25 * min(w, h)))
+    x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(W_, x + w + pad), min(H_, y + h + pad)
+    inside = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.drawContours(inside, [contour - (x0, y0)], -1, 255, -1)
+    grown = cv2.dilate(inside, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad + 1, 2 * pad + 1)))
+    ring, ins = (grown > 0) & (inside == 0), inside > 0
+    if not ins.any() or not ring.any():
+        return "leeg"
+    hh, ss = hsv[y0:y1, x0:x1, 0].astype(np.float64), hsv[y0:y1, x0:x1, 1].astype(np.float64)
+    def hue_mean(sel):
+        a = np.radians(hh[sel] * 2.0)
+        return np.degrees(np.arctan2(np.sin(a).mean(), np.cos(a).mean())) / 2.0
+    dh = abs(hue_mean(ins) - hue_mean(ring)) % 180
+    dh = min(dh, 180 - dh)
+    ds = abs(float(np.median(ss[ins])) - float(np.median(ss[ring])))
+    if dh < TEACH_RING_HUE_MIN and ds < TEACH_RING_SAT_MIN:
+        return f"zelfde kleur als omgeving (kleur {dh:.0f}, verzadiging {ds:.0f})"
+    # Empty field (key B): compared on COLOUR, not brightness. A coloured block can be just as bright as the field
+    # under it, but it has another colour. Only a shape that already had this colour on the empty field is the field.
+    rc = ref_color["hsv"]
+    if rc is not None and rc.shape == hsv.shape:
+        rh, rs = rc[y0:y1, x0:x1, 0].astype(np.float64), rc[y0:y1, x0:x1, 1].astype(np.float64)
+        a, b = np.radians(hh[ins] * 2.0), np.radians(rh[ins] * 2.0)
+        dref = abs(np.degrees(np.arctan2(np.sin(a).mean(), np.cos(a).mean())) / 2.0
+                   - np.degrees(np.arctan2(np.sin(b).mean(), np.cos(b).mean())) / 2.0) % 180
+        dref = min(dref, 180 - dref)
+        dsr = abs(float(np.median(ss[ins])) - float(np.median(rs[ins])))
+        if dref < TEACH_RING_HUE_MIN and dsr < TEACH_RING_SAT_MIN:
+            return f"had deze kleur al op het lege speelveld (kleur {dref:.0f})"
+    return None
+
+
 def detect_objects(frame, rejected=None, sensor=None, reference=None):
     """Returns (objects, combined mask), largest first per profile. `sensor` (the unprocessed
     camera image) and `reference` (V channel of the empty field) make the white-block checks
@@ -573,6 +686,23 @@ def detect_objects(frame, rejected=None, sensor=None, reference=None):
         for c in found[: profile.get("max_objects", 1)]:
             c["color"] = profile["color"]
             objects.append(c)
+    if taught["samples"]:
+        # taught block colour: found on the unprocessed camera image (its hue does not depend on the brightness step)
+        hsv_t = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV) if sensor is not None else hsv
+        mask_t = taught_mask(hsv_t)
+        combined = cv2.bitwise_or(combined, mask_t) if combined is not None else mask_t
+        ref = context["ref"] if context is not None else None
+        v_s = hsv_t[..., 2]
+        cands = []
+        for c in find_candidates(mask_t, rejected, None):
+            why = _taught_context_check(c["contour"], c["box"], hsv_t, ref, v_s)
+            if why:
+                if rejected is not None:
+                    rejected.append({"box": c["box"], "reason": f"kleur: {why}"})
+                continue
+            c["color"] = "white"  # the game treats every block the same
+            cands.append(c)
+        objects += sorted(cands, key=lambda c: c["area"], reverse=True)[:PROFILES[0].get("max_objects", 12)]
     return objects, combined
 
 
@@ -1341,6 +1471,9 @@ _last_hsv = {"img": None}
 
 
 def on_mouse(event, x, y, flags, param):
+    if event == cv2.EVENT_LBUTTONDOWN and (flags & cv2.EVENT_FLAG_SHIFTKEY) and _last_hsv["img"] is not None:
+        teach_at(_last_hsv["img"], x, y)  # Shift + click on a block: learn its colour
+        return
     if event == cv2.EVENT_LBUTTONDOWN:
         hsv = _last_hsv["img"]
         extra = ""
@@ -1568,13 +1701,17 @@ def load_reference():
               "  vaste speelelementen tellen daarna niet meer als blok.")
         return None
     ref = cv2.imread(REFERENCE_FILE, cv2.IMREAD_GRAYSCALE)
+    col = cv2.imread(REFERENCE_COLOR_FILE, cv2.IMREAD_COLOR) if os.path.exists(REFERENCE_COLOR_FILE) else None
+    ref_color["hsv"] = cv2.cvtColor(col, cv2.COLOR_BGR2HSV) if col is not None else None
     print(f"Referentiebeeld van het lege speelveld geladen ({os.path.basename(REFERENCE_FILE)}).")
     return ref
 
 
 def save_reference(sensor):
-    ref = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)[..., 2]
-    ok = cv2.imwrite(REFERENCE_FILE, ref)
+    hsv = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)
+    ref = hsv[..., 2]
+    ref_color["hsv"] = hsv
+    ok = cv2.imwrite(REFERENCE_FILE, ref) and cv2.imwrite(REFERENCE_COLOR_FILE, sensor)
     print("Referentiebeeld vastgelegd: alles wat nu in beeld is, telt niet als blok." if ok
           else "Referentiebeeld opslaan mislukt.")
     return ref
@@ -1632,6 +1769,10 @@ def handle_key(key, st, reader, sensor, state):
         return True
     if key in (ord("b"), ord("B")) and sensor is not None:
         state["reference"] = save_reference(sensor)
+    elif key in (ord("u"), ord("U")):
+        taught["samples"] = []
+        save_taught()
+        print("Aangeleerde blokkleur vergeten.")
     elif key in (ord("f"), ord("F")) and sensor is not None:
         path = os.path.join(os.path.dirname(SETTINGS_FILE), time.strftime("camerabeeld_%Y%m%d_%H%M%S.png"))
         print(f"Camerabeeld opgeslagen: {path}" if cv2.imwrite(path, sensor) else "Opslaan mislukt.")
@@ -1691,7 +1832,9 @@ async def main(args):
               "  instellingenvenster van de webcam, of verlaag de helderheid van de monitor.")
     print("Toetsen werken in het cameravenster én in de game (behalve S, F en Q: alleen in het cameravenster).\n"
           "Belichting: [ / ] = grote stap donkerder/lichter, , / . = fijn (10%), A = automatisch aan/uit, S = webcaminstellingen.\n"
-          "F = camerabeeld opslaan (onbewerkt, voor het afstellen). B = referentie van het lege speelveld vastleggen.")
+          "F = camerabeeld opslaan (onbewerkt, voor het afstellen). B = referentie van het lege speelveld vastleggen.\n"
+          "Blokkleur aanleren: Shift + klik op een blok in het cameravenster (nog eens onder ander licht mag); U = vergeten.")
+    load_taught()
     if (FRAME_WIDTH, FRAME_HEIGHT) != reader.size:
         print("  Let op: de camera levert een andere resolutie dan gevraagd. "
               "MIN_AREA/MAX_AREA en TABLE_CORNERS gelden voor de werkelijke resolutie.")
