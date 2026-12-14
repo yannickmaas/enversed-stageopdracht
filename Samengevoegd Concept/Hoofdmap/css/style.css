@@ -1,0 +1,223 @@
+/*
+ * Festivalcrew – samengevoegd concept
+ * Opmaak van de pagina: kleuren, tabbladen, uitleg- en resultaatpanelen en de mobiele weergave.
+ * Het speelveld zelf wordt getekend in js/game.js (canvas).
+ */
+
+:root {
+  --page: #e9e4f2;
+  --ink: #2b1e4a;
+  --soft: #6b5e86;
+  color-scheme: light;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --page: #120e1f;
+    --ink: #ede7fa;
+    --soft: #a79cc4;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --page: #120e1f;
+  --ink: #ede7fa;
+  --soft: #a79cc4;
+  color-scheme: dark;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: 'Baloo 2', system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  overflow: hidden;
+}
+#stage {
+  position: relative;
+  height: min(calc(100% - 116px), calc((100vw - 16px) * 1.4545));
+  aspect-ratio: 792/1152;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 18px;
+  box-shadow: 0 18px 40px rgba(20, 10, 40, 0.35);
+  touch-action: none;
+  cursor: crosshair;
+}
+#tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: #2b1e4a;
+}
+#tabs button {
+  font:
+    700 15px 'Baloo 2',
+    system-ui,
+    sans-serif;
+  color: #ede7fa;
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 16px;
+  cursor: pointer;
+}
+#tabs button[aria-selected='true'] {
+  background: #e0337a;
+  color: #fff;
+}
+#panel {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  background: #2b1e4a;
+  color: #ede7fa;
+  overflow: auto;
+  padding: 28px 26px;
+  box-sizing: border-box;
+}
+#panel[hidden] {
+  display: none;
+}
+#panel h2 {
+  margin: 0 0 6px;
+  font-size: 26px;
+  color: #ffc94a;
+  line-height: 1.15;
+}
+#panel h3 {
+  margin: 18px 0 6px;
+  font-size: 17px;
+  color: #ffc94a;
+}
+#panel p,
+#panel li {
+  font-size: 15px;
+  line-height: 1.45;
+  color: #ede7fa;
+  text-align: left;
+  margin: 0 0 8px;
+  padding: 0;
+  max-width: none;
+}
+#panel ol,
+#panel ul {
+  margin: 0;
+  padding-left: 20px;
+}
+#panel .big {
+  font-size: 34px;
+  font-weight: 800;
+  color: #ff6fa8;
+  margin: 2px 0 10px;
+}
+#panel .row {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 6px 0;
+  font-size: 15px;
+}
+#panel .row b {
+  color: #fff;
+}
+#panel .bar {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.15);
+  margin-top: 3px;
+}
+#panel .bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: #7bd389;
+}
+#panel .go {
+  margin-top: 16px;
+  font:
+    800 16px 'Baloo 2',
+    system-ui,
+    sans-serif;
+  color: #fff;
+  background: #19b3a6;
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 22px;
+  cursor: pointer;
+}
+#camStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--soft);
+  white-space: nowrap;
+}
+#camStatus i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #9aa3af;
+}
+#camStatus[data-s='on'] i {
+  background: #23a99a;
+}
+#camStatus[data-s='seen'] i {
+  background: #ffc93c;
+}
+#camStatus[data-s='cal'] i {
+  background: #ff6b5b;
+}
+@media (max-width: 640px) {
+  body {
+    gap: 6px;
+    justify-content: flex-start;
+    background: #2b1e4a;
+    padding-top: max(6px, env(safe-area-inset-top, 0px));
+  }
+  #stage {
+    height: auto;
+    width: 100vw;
+    max-height: calc(100% - 50px);
+  }
+  canvas,
+  #panel {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  #camStatus,
+  p {
+    display: none;
+  }
+}
+html,
+body {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--soft);
+  text-align: center;
+  max-width: 60ch;
+  padding: 0 12px;
+}
