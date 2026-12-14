@@ -78,6 +78,20 @@ STRIP_H_MAX = 15            # hue up to this (and from 180 - STRIP_H_MAX upwards
 STRIP_S_MIN = 60
 STRIP_S_MAX = 215           # was 175: on a bright green field (Zaterdag) paper blocks reached S 179-195; game objects stay above 230
 STRIP_V_MIN = 120
+# Black (dark) blocks: the durable blocks. A black block lies on the screen and is lit by the room, so it is much
+# darker than the screen around it. Dark parts of the game itself (labels, the podium, the border, the magnet) glow
+# blue/purple on the screen; a black block does not. Key Z switches between black blocks, white blocks and both.
+BLOCK_MODES = ["zwart", "wit", "zwart + wit"]
+BLOCK_MODE = 0                # 0 = only black blocks, 1 = only white/grey/strip, 2 = both (saved in camera_settings.json)
+DARK_V_MAX = 48               # a pixel of a black block is at most this bright (V, 0..255); measured: block 26-28,
+                              # the darkest field far from the camera 55+
+DARK_OPEN_FRACTION = 0.4      # thin dark attachments to a block are removed (see dark_mask)
+DARK_CONTRAST_MIN = 20        # the screen right around a black block is at least this much brighter ...
+DARK_RATIO_MIN = 1.7          # ... and at least this many times as bright (far from the camera the field is darker)
+DARK_SCREEN_H = (95, 165)     # hue of the dark game parts on the screen (blue/purple) ...
+DARK_SCREEN_S_MIN = 70        # ... with at least this saturation ...
+DARK_SCREEN_V_MIN = 40        # ... and this brightness: that is the screen glowing. A black block is darker; its hue is
+                              # then just noise (it drifts from purple to red), so hue is not used for it
 REFERENCE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camera_reference.png")
 
 # Taught block colour (Shift + click on a block in the camera window; U = forget). The colour of a block depends on
@@ -667,6 +681,60 @@ def _taught_context_check(contour, box, hsv, ref=None, v_sensor=None):
     return None
 
 
+def dark_mask(hsv):
+    """Pixels dark enough for a black block, without the blue/purple dark parts of the game."""
+    mask = cv2.inRange(hsv, np.array((0, 0, 0), np.uint8), np.array((180, 255, DARK_V_MAX), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, KERNEL_OPEN)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, KERNEL_CLOSE)
+    # A black block can touch other dark things (the dark edge of a game object, a shadow): then the dark shape is
+    # the block plus a thin attachment. Open every dark shape with a round kernel of 40% of its own thickness: thin
+    # attachments disappear, the block itself keeps its shape (only its corners get slightly rounded).
+    out = np.zeros_like(mask)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for c in contours:
+        if cv2.contourArea(c) < MIN_AREA:
+            continue
+        x, y, w, h = cv2.boundingRect(c)
+        p = 2
+        roi = np.zeros((h + 2 * p, w + 2 * p), np.uint8)
+        cv2.drawContours(roi, [c - (x - p, y - p)], -1, 255, -1)
+        dt = cv2.distanceTransform(roi, cv2.DIST_L2, 3)
+        thick = 2.0 * float(np.percentile(dt[roi > 0], 90))
+        k = max(7, int(DARK_OPEN_FRACTION * thick)) | 1
+        roi = cv2.morphologyEx(roi, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        H_, W_ = out.shape
+        y0, x0 = y - p, x - p
+        sy0, sx0 = max(0, -y0), max(0, -x0)
+        sy1, sx1 = min(roi.shape[0], H_ - y0), min(roi.shape[1], W_ - x0)
+        out[y0 + sy0:y0 + sy1, x0 + sx0:x0 + sx1] |= roi[sy0:sy1, sx0:sx1]
+    return out
+
+
+def _dark_context_check(contour, box, hsv, ref=None, v_sensor=None):
+    """Why a dark shape is not a black block, or None: the screen right around it must be clearly brighter, it must
+    not be a dark blue/purple part of the game, and with a reference image (key B) it must not belong to the empty field."""
+    x, y, w, h = box
+    H_, W_ = hsv.shape[:2]
+    pad = max(6, int(0.25 * min(w, h)))
+    x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(W_, x + w + pad), min(H_, y + h + pad)
+    inside = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.drawContours(inside, [contour - (x0, y0)], -1, 255, -1)
+    grown = cv2.dilate(inside, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad + 1, 2 * pad + 1)))
+    ring, ins = (grown > 0) & (inside == 0), inside > 0
+    if not ins.any() or not ring.any():
+        return "leeg"
+    hh, ss, vv = (hsv[y0:y1, x0:x1, k] for k in range(3))
+    v_ring, v_in = float(np.median(vv[ring])), float(np.median(vv[ins]))
+    if v_ring - v_in < DARK_CONTRAST_MIN or v_ring < DARK_RATIO_MIN * max(v_in, 1.0):
+        return f"niet donker genoeg t.o.v. omgeving ({v_in:.0f} tegen {v_ring:.0f})"
+    h_in, s_in = float(np.median(hh[ins])), float(np.median(ss[ins]))
+    if DARK_SCREEN_H[0] <= h_in <= DARK_SCREEN_H[1] and s_in >= DARK_SCREEN_S_MIN and v_in >= DARK_SCREEN_V_MIN:
+        return "donker deel van de game (blauw/paars)"
+    # No check against the reference image (key B): a reference taken with a block on the field, or with another
+    # screen, would hide a real black block. The contrast and colour checks above are enough for black blocks.
+    return None
+
+
 def detect_objects(frame, rejected=None, sensor=None, reference=None):
     """Returns (objects, combined mask), largest first per profile. `sensor` (the unprocessed
     camera image) and `reference` (V channel of the empty field) make the white-block checks
@@ -679,14 +747,33 @@ def detect_objects(frame, rejected=None, sensor=None, reference=None):
                    "ref": reference if reference is not None and reference.shape == sensor.shape[:2] else None}
     combined = None
     objects = []
-    for profile in PROFILES:
+    if BLOCK_MODE in (0, 2):
+        mask_d = dark_mask(hsv)
+        combined = mask_d
+        ref = context["ref"] if context is not None else None
+        v_s = context["v_sensor"] if context is not None else None
+        cands = []
+        for c in find_candidates(mask_d, None, None):
+            why = _dark_context_check(c["contour"], c["box"], hsv, ref, v_s)
+            if why:
+                if rejected is not None:
+                    rejected.append({"box": c["box"], "reason": f"zwart: {why}"})
+                continue
+            c["color"] = "white"  # the game treats every block the same
+            cands.append(c)
+        kept = []  # one block, one detection: a dark shape split into overlapping parts keeps only its largest part
+        for c in sorted(cands, key=lambda c: c["area"], reverse=True):
+            if not any(rects_overlap(c["rect"], k["rect"]) for k in kept):
+                kept.append(c)
+        objects += kept[:PROFILES[0].get("max_objects", 12)]
+    for profile in (PROFILES if BLOCK_MODE in (1, 2) else []):
         mask = profile_mask(hsv, profile)
         combined = mask if combined is None else cv2.bitwise_or(combined, mask)
         found = sorted(find_candidates(mask, rejected, context), key=lambda c: c["area"], reverse=True)
         for c in found[: profile.get("max_objects", 1)]:
             c["color"] = profile["color"]
             objects.append(c)
-    if taught["samples"]:
+    if taught["samples"] and BLOCK_MODE in (1, 2):
         # taught block colour: found on the unprocessed camera image (its hue does not depend on the brightness step)
         hsv_t = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV) if sensor is not None else hsv
         mask_t = taught_mask(hsv_t)
@@ -1721,7 +1808,8 @@ def save_reference(sensor):
 # Exposure settings: load / save / keys
 # ============================================================
 def load_exposure(args):
-    st = {"auto": EXPOSURE_AUTO, "exposure": EXPOSURE, "gain": GAIN, "brightness": BRIGHTNESS}
+    global BLOCK_MODE
+    st = {"auto": EXPOSURE_AUTO, "exposure": EXPOSURE, "gain": GAIN, "brightness": BRIGHTNESS, "block_mode": BLOCK_MODE}
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             saved = json.load(f)
@@ -1742,6 +1830,9 @@ def load_exposure(args):
     if args.brightness is not None:
         st["brightness"] = args.brightness
     st["brightness"] = float(min(3.0, max(1.0, st["brightness"] or 1.0)))
+    BLOCK_MODE = int(st["block_mode"]) % len(BLOCK_MODES) if isinstance(st["block_mode"], int) else 0
+    st["block_mode"] = BLOCK_MODE
+    print(f"Blokken: {BLOCK_MODES[BLOCK_MODE]} (Z = wisselen tussen zwart, wit en beide).")
     return st
 
 
@@ -1765,6 +1856,7 @@ def describe_exposure(st, reader):
 
 def handle_key(key, st, reader, sensor, state):
     """Keys from the camera window or the game. Returns True to stop."""
+    global BLOCK_MODE
     if key in (ord("q"), 27):
         return True
     if key in (ord("b"), ord("B")) and sensor is not None:
@@ -1773,6 +1865,11 @@ def handle_key(key, st, reader, sensor, state):
         taught["samples"] = []
         save_taught()
         print("Aangeleerde blokkleur vergeten.")
+    elif key in (ord("z"), ord("Z")):
+        BLOCK_MODE = (BLOCK_MODE + 1) % len(BLOCK_MODES)
+        st["block_mode"] = BLOCK_MODE
+        save_exposure(st)
+        print(f"Blokken: {BLOCK_MODES[BLOCK_MODE]}  (opgeslagen)")
     elif key in (ord("f"), ord("F")) and sensor is not None:
         path = os.path.join(os.path.dirname(SETTINGS_FILE), time.strftime("camerabeeld_%Y%m%d_%H%M%S.png"))
         print(f"Camerabeeld opgeslagen: {path}" if cv2.imwrite(path, sensor) else "Opslaan mislukt.")
