@@ -222,6 +222,8 @@ LOCK_V_DIFF_MAX = 45         # a locked block keeps its look: brightness (V) and
 LOCK_S_DIFF_MAX = 55         # rectangle may differ at most this much from the moment it was locked
 LOCK_STANDOUT_AT_LOCK = 0.5  # when locking, the block must stand out this clearly from the field around it
 LOCK_MAX_UNSEEN_S = 5.0      # a locked block that is not really detected for this long is released anyway (no ghosts)
+RATE_WINDOW_S = 10.0         # the label of a block in the camera window shows in how many % of the frames of the last
+                             # RATE_WINDOW_S seconds it was really detected (not kept by the tracker), e.g. "#1 blok 93%"
 OVERLAP_IN = 0.2             # paper blocks cannot lie inside each other: a shape that overlaps a block (more than 20% of
                              # the short side into it) is the same block seen again (another colour profile, another
                              # angle, a glare edge), not a new block. Blocks lying against each other are fine.
@@ -735,10 +737,12 @@ def _dark_context_check(contour, box, hsv, ref=None, v_sensor=None):
     return None
 
 
-def detect_objects(frame, rejected=None, sensor=None, reference=None):
+def detect_objects(frame, rejected=None, sensor=None, reference=None, area=None):
     """Returns (objects, combined mask), largest first per profile. `sensor` (the unprocessed
     camera image) and `reference` (V channel of the empty field) make the white-block checks
-    stricter: contrast with the surroundings, no reflections, not part of the empty field."""
+    stricter: contrast with the surroundings, no reflections, not part of the empty field.
+    `area` (optional): 255 where blocks may be found (the playing field), 0 elsewhere."""
+    clip = (lambda m: cv2.bitwise_and(m, area)) if area is not None else (lambda m: m)
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     context = None
     if sensor is not None:
@@ -748,7 +752,7 @@ def detect_objects(frame, rejected=None, sensor=None, reference=None):
     combined = None
     objects = []
     if BLOCK_MODE in (0, 2):
-        mask_d = dark_mask(hsv)
+        mask_d = clip(dark_mask(hsv))
         combined = mask_d
         ref = context["ref"] if context is not None else None
         v_s = context["v_sensor"] if context is not None else None
@@ -767,7 +771,7 @@ def detect_objects(frame, rejected=None, sensor=None, reference=None):
                 kept.append(c)
         objects += kept[:PROFILES[0].get("max_objects", 12)]
     for profile in (PROFILES if BLOCK_MODE in (1, 2) else []):
-        mask = profile_mask(hsv, profile)
+        mask = clip(profile_mask(hsv, profile))
         combined = mask if combined is None else cv2.bitwise_or(combined, mask)
         found = sorted(find_candidates(mask, rejected, context), key=lambda c: c["area"], reverse=True)
         for c in found[: profile.get("max_objects", 1)]:
@@ -776,7 +780,7 @@ def detect_objects(frame, rejected=None, sensor=None, reference=None):
     if taught["samples"] and BLOCK_MODE in (1, 2):
         # taught block colour: found on the unprocessed camera image (its hue does not depend on the brightness step)
         hsv_t = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV) if sensor is not None else hsv
-        mask_t = taught_mask(hsv_t)
+        mask_t = clip(taught_mask(hsv_t))
         combined = cv2.bitwise_or(combined, mask_t) if combined is not None else mask_t
         ref = context["ref"] if context is not None else None
         v_s = hsv_t[..., 2]
@@ -1369,6 +1373,12 @@ class BlockTracker:
             if t["locked"] and t not in keep:
                 print(f'[blok] #{t["id"]} losgelaten: vorm weg of te lang niet herkend')
         self.tracks = keep
+        for t in self.tracks:  # recognition rate per block: share of the recent frames in which it was really detected
+            hist = t.setdefault("hist", [])
+            hist.append((now, t.get("seen", t["last"]) == now))
+            while hist and now - hist[0][0] > RATE_WINDOW_S:
+                hist.pop(0)
+            t["rate"] = 100.0 * sum(1 for _, ok in hist if ok) / len(hist)
         return [dict(t, held=t.get("seen", t["last"]) < now) for t in self.tracks if t["hits"] >= TRACK_CONFIRM_FRAMES]
 
 
@@ -1631,7 +1641,8 @@ def draw_blocks(frame, blocks):
         cv2.polylines(frame, [pts], True, col, 3)
         x, y = _ints(b["cx"], b["cy"])
         tag = " (vastgezet)" if b.get("locked") else ""
-        cv2.putText(frame, f'#{b["id"]} blok{tag}{" (vastgehouden)" if b["held"] else ""}', (x - 40, y),
+        rate = f' {b["rate"]:.0f}%' if b.get("rate") is not None else ""  # recognition over the last RATE_WINDOW_S s
+        cv2.putText(frame, f'#{b["id"]} blok{rate}{tag}{" (vastgehouden)" if b["held"] else ""}', (x - 40, y),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, col, 2)
 
 
@@ -1805,6 +1816,65 @@ def save_reference(sensor):
 
 
 # ============================================================
+# Playing field (measured during the calibration, key K in the game)
+# ============================================================
+# The calibration lights the whole field and measures its outline. That outline is remembered here: from then on
+# blocks are only looked for inside the field, so things around it (the table, cables, shoes, the screen bezel)
+# are ignored. Key R in the camera window forgets the field: then the whole camera image is used again.
+FIELD_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camera_speelveld.json")
+FIELD_MARGIN_PX = 10   # the field is taken this much larger, so a block on the very edge still counts
+field = {"poly": None, "size": None, "mask": None}
+
+
+def set_field(poly, size, save=True):
+    field["poly"] = None if poly is None else np.asarray(poly, np.float32).reshape(-1, 2)
+    field["size"] = None if poly is None else (int(size[0]), int(size[1]))
+    field["mask"] = None
+    if not save:
+        return
+    try:
+        if poly is None:
+            if os.path.exists(FIELD_FILE):
+                os.remove(FIELD_FILE)
+        else:
+            with open(FIELD_FILE, "w", encoding="utf-8") as f:
+                json.dump({"size": list(field["size"]), "poly": [[round(float(x), 1), round(float(y), 1)] for x, y in field["poly"]]}, f)
+    except OSError as e:
+        print(f"Let op: {os.path.basename(FIELD_FILE)} niet opgeslagen ({e}).")
+
+
+def load_field():
+    try:
+        with open(FIELD_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        poly = [(float(x), float(y)) for x, y in data["poly"]]
+        if len(poly) >= 3:
+            set_field(poly, data["size"], save=False)
+            print(f"Speelveld geladen: blokken worden alleen binnen het speelveld gezocht (R = hele camerabeeld).")
+            return
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"Let op: {os.path.basename(FIELD_FILE)} niet leesbaar ({e}).")
+    print("Nog geen speelveld: de bridge zoekt in het hele camerabeeld. Kalibreer met K in de game om dat te beperken.")
+
+
+def field_mask(shape):
+    """255 inside the (slightly enlarged) playing field, 0 outside; None when no field is known for this image size."""
+    h, w = shape[:2]
+    if field["poly"] is None or field["size"] != (w, h):
+        return None
+    if field["mask"] is None or field["mask"].shape != (h, w):
+        m = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(m, [np.round(field["poly"]).astype(np.int32)], 255)
+        if FIELD_MARGIN_PX > 0:
+            k = 2 * FIELD_MARGIN_PX + 1
+            m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        field["mask"] = m
+    return field["mask"]
+
+
+# ============================================================
 # Exposure settings: load / save / keys
 # ============================================================
 def load_exposure(args):
@@ -1870,6 +1940,11 @@ def handle_key(key, st, reader, sensor, state):
         st["block_mode"] = BLOCK_MODE
         save_exposure(st)
         print(f"Blokken: {BLOCK_MODES[BLOCK_MODE]}  (opgeslagen)")
+    elif key in (ord("r"), ord("R")):
+        set_field(None, None)
+        print("Speelveld vergeten: de bridge zoekt weer in het hele camerabeeld. Kalibreer met K om het opnieuw vast te leggen.")
+    elif key in (ord("m"), ord("M")):
+        state["measure"] = True  # start or stop the recognition measurement (handled in the main loop)
     elif key in (ord("f"), ord("F")) and sensor is not None:
         path = os.path.join(os.path.dirname(SETTINGS_FILE), time.strftime("camerabeeld_%Y%m%d_%H%M%S.png"))
         print(f"Camerabeeld opgeslagen: {path}" if cv2.imwrite(path, sensor) else "Opslaan mislukt.")
@@ -1905,6 +1980,142 @@ def handle_exposure_key(key, st, reader):
 
 
 # ============================================================
+# Recognition measurement (key M in the camera window)
+# ============================================================
+# Lay the blocks on the field (for example one in every corner) and press M. The first MEASURE_FIND_S seconds find
+# where the blocks lie; then, for MEASURE_S seconds, every camera frame counts for every block whether it was
+# recognised. Progress and result are shown in the Detection Mask window (the result stays until the next
+# measurement) and printed in the terminal. "Herkend" is the raw detection of that frame; "in de game" also counts
+# the moments the bridge keeps a block that briefly drops out (what the game actually receives).
+MEASURE_S = 30.0             # length of the counting part of a measurement (seconds); --measure-seconds
+MEASURE_FIND_S = 2.0         # first seconds: find the places where blocks lie (not counted)
+MEASURE_BLOCKS = 4           # number of blocks that lie on the field; a block that is never found counts as 0%
+
+
+def _nl(v):
+    return f"{v:.1f}".replace(".", ",")  # Dutch decimal comma
+
+
+class RecognitionMeter:
+    def __init__(self, expected=MEASURE_BLOCKS, seconds=MEASURE_S):
+        self.expected = max(1, int(expected))
+        self.seconds = max(1.0, float(seconds))
+        self.active = False
+        self.result = None
+        self.refs = []
+
+    def toggle(self, now):
+        if self.active:
+            self.active = False
+            print("Meting herkenning afgebroken.")
+            return
+        self.active, self.t0, self.refs, self.frames, self.extra, self.find_frames = True, now, [], 0, 0, 0
+        self.result = None
+        print(f"Meting herkenning gestart: {MEASURE_FIND_S:g} s blokken zoeken, daarna {self.seconds:g} s tellen "
+              f"({self.expected} blokken verwacht). Laat de blokken liggen en blijf uit beeld. M = afbreken.")
+
+    @staticmethod
+    def _near(x, y, ref):
+        return np.hypot(x - ref["x"], y - ref["y"]) <= ref["r"]
+
+    def update(self, objects, blocks, now):
+        """Call once per camera frame. Returns the result when the measurement has just finished."""
+        if not self.active:
+            return None
+        found = [o for o in objects if o.get("rect")]
+        if now - self.t0 < MEASURE_FIND_S:
+            self.find_frames += 1
+            for o in found:  # every place where a block lies becomes a block to count
+                x, y = o["center"]
+                ref = next((r for r in self.refs if self._near(x, y, r)), None)
+                if ref is None:
+                    self.refs.append({"x": x, "y": y, "r": max(25.0, 0.6 * float(o["rect"][2])), "hit": 0, "game": 0,
+                                      "seen": 1})
+                else:
+                    ref["seen"] += 1
+            return None
+        if self.frames == 0:
+            # only a place where a block was seen in at least half of the search frames is a block (not a flicker)
+            self.refs = [r for r in self.refs if r["seen"] >= 0.5 * max(1, self.find_frames)]
+        self.frames += 1
+        for r in self.refs:
+            r["hit"] += any(self._near(o["center"][0], o["center"][1], r) for o in found)
+            r["game"] += any(self._near(b["cx"], b["cy"], r) for b in blocks)
+        if any(not any(self._near(o["center"][0], o["center"][1], r) for r in self.refs) for o in found):
+            self.extra += 1  # something recognised where no block lies
+        if now - self.t0 < MEASURE_FIND_S + self.seconds:
+            return None
+        self.active = False
+        n = max(self.expected, len(self.refs))
+        f = max(1, self.frames)
+        per = [100.0 * r["hit"] / f for r in self.refs] + [0.0] * (n - len(self.refs))
+        game = [100.0 * r["game"] / f for r in self.refs] + [0.0] * (n - len(self.refs))
+        self.result = {"frames": self.frames, "expected": self.expected, "found": len(self.refs),
+                       "per": per, "avg": sum(per) / n, "game_avg": sum(game) / n,
+                       "extra": 100.0 * self.extra / f, "time": time.strftime("%d-%m-%Y %H:%M")}
+        return self.result
+
+    def draw(self, img, now):
+        """Progress during the measurement and the result afterwards, drawn into the Detection Mask preview."""
+        if not self.active and self.result is None:
+            return
+        font, col, panel = cv2.FONT_HERSHEY_SIMPLEX, (255, 200, 0), (45, 30, 25)
+        res = self.result
+        counting = self.active and now - self.t0 >= MEASURE_FIND_S
+        f = max(1, self.frames)
+        for i, r in enumerate(self.refs):
+            pct = res["per"][i] if not self.active else (100.0 * r["hit"] / f if counting else None)
+            pt, rad = _ints(r["x"], r["y"]), int(r["r"])
+            cv2.circle(img, pt, rad, col, 3)
+            label = f"{i + 1}" + (f": {_nl(pct)}%" if pct is not None else "")
+            (tw, th), _ = cv2.getTextSize(label, font, 0.9, 2)
+            x, y = max(4, min(img.shape[1] - tw - 12, pt[0] - tw // 2)), max(th + 10, pt[1] - rad - 12)
+            cv2.rectangle(img, (x - 6, y - th - 8), (x + tw + 6, y + 8), panel, -1)
+            cv2.putText(img, label, (x, y), font, 0.9, col, 2, cv2.LINE_AA)
+        if self.active:
+            t = now - self.t0
+            lines = [("Meting herkenning: " + (f"blokken zoeken ({len(self.refs)} gevonden)" if not counting
+                                                else f"tellen {t - MEASURE_FIND_S:.0f} / {self.seconds:g} s")
+                      + "   (M = afbreken)", 0.8, col)]
+        else:
+            blocks = "   ".join(f"Blok {i + 1}: {_nl(v)}%" + (" (niet gevonden)" if i >= res["found"] else "")
+                               for i, v in enumerate(res["per"]))
+            lines = [(f"Herkenningsmeting   {res['time']}", 0.75, (255, 255, 255)),
+                     (f"{self.seconds:g} s, {res['frames']} beelden, {res['found']} van {res['expected']} blokken gevonden, "
+                      f"blokken: {BLOCK_MODES[BLOCK_MODE]}", 0.6, (230, 230, 230)),
+                     (blocks, 0.7, col),
+                     (f"Gemiddeld herkend: {_nl(res['avg'])}%    In de game aanwezig: {_nl(res['game_avg'])}%",
+                      0.85, (120, 255, 160)),
+                     (f"Iets herkend waar geen blok ligt: in {_nl(res['extra'])}% van de beelden   (M = nieuwe meting)",
+                      0.6, (230, 230, 230))]
+        pad, gap = 16, 12
+        heights = [cv2.getTextSize(t, font, sc, 2)[0][1] for t, sc, _ in lines]
+        h = pad * 2 + sum(heights) + gap * (len(lines) - 1)
+        w = max(cv2.getTextSize(t, font, sc, 2)[0][0] for t, sc, _ in lines) + pad * 2
+        # in the middle of the window: the blocks lie in the corners
+        x0, y0 = max(0, (img.shape[1] - w) // 2), max(0, (img.shape[0] - h) // 2)
+        cv2.rectangle(img, (x0, y0), (x0 + w, y0 + h), panel, -1)
+        cv2.rectangle(img, (x0, y0), (x0 + w, y0 + h), col, 2)
+        y = y0 + pad
+        for (t, sc, c), th in zip(lines, heights):
+            y += th
+            cv2.putText(img, t, (x0 + pad, y), font, sc, c, 2, cv2.LINE_AA)
+            y += gap
+
+
+def report_measurement(res, meter):
+    """The result in the terminal (the Detection Mask window shows it too)."""
+    print(f"Meting herkenning klaar ({res['frames']} beelden in {meter.seconds:g} s):")
+    for i, v in enumerate(res["per"]):
+        print(f"  blok {i + 1}: {_nl(v)}%" + ("  (niet gevonden bij de start)" if i >= res["found"] else ""))
+    print(f"  gemiddeld herkend: {_nl(res['avg'])}%   in de game aanwezig: {_nl(res['game_avg'])}%   "
+          f"beelden met iets herkend waar geen blok ligt: {_nl(res['extra'])}%")
+    if res["found"] != res["expected"]:
+        print(f"  Let op: {res['found']} blokken gevonden, {res['expected']} verwacht "
+              f"(instellen met --measure-blocks). Ontbrekende blokken tellen als 0%.")
+
+
+# ============================================================
 # Main loop
 # ============================================================
 async def main(args):
@@ -1930,7 +2141,9 @@ async def main(args):
     print("Toetsen werken in het cameravenster én in de game (behalve S, F en Q: alleen in het cameravenster).\n"
           "Belichting: [ / ] = grote stap donkerder/lichter, , / . = fijn (10%), A = automatisch aan/uit, S = webcaminstellingen.\n"
           "F = camerabeeld opslaan (onbewerkt, voor het afstellen). B = referentie van het lege speelveld vastleggen.\n"
-          "Blokkleur aanleren: Shift + klik op een blok in het cameravenster (nog eens onder ander licht mag); U = vergeten.")
+          "Blokkleur aanleren: Shift + klik op een blok in het cameravenster (nog eens onder ander licht mag); U = vergeten.\n"
+          "M = herkenning meten (alleen in het cameravenster; resultaat in Detection Mask): leg de blokken neer, druk M en blijf uit beeld.\n"
+          "Na het kalibreren (K) zoekt de bridge alleen binnen het speelveld; R = weer het hele camerabeeld.")
     load_taught()
     if (FRAME_WIDTH, FRAME_HEIGHT) != reader.size:
         print("  Let op: de camera levert een andere resolutie dan gevraagd. "
@@ -1964,7 +2177,9 @@ async def main(args):
     print(f"Fiche-detectie: {'aan (rood = stroming wijzigen, groen = splitsen)' if CHIP_DETECTION else 'uit'}.")
     tracker = ChipTracker()
     block_tracker = BlockTracker()
+    meter = RecognitionMeter(args.measure_blocks, args.measure_seconds)
     keystate = {"reference": load_reference()}
+    load_field()
     sensor = None
     cal_job, cal_ref, cal_prev = None, None, None
     detect_scale, last_chip_t = 1.0, 0.0
@@ -2022,7 +2237,8 @@ async def main(args):
             rejected = []
             hsv = cv2.cvtColor(sensor, cv2.COLOR_BGR2HSV)
             _last_hsv["img"] = hsv  # click in the camera window: HSV as the chip detection sees it
-            objects, mask = detect_objects(frame, rejected, sensor, keystate["reference"])
+            area = field_mask(frame.shape)  # after the calibration: only the playing field
+            objects, mask = detect_objects(frame, rejected, sensor, keystate["reference"], area)
             chips, chip_masks = [], None
             if cal_job is not None:
                 elapsed = time.perf_counter() - cal_job["t"]
@@ -2049,6 +2265,8 @@ async def main(args):
                             edges = [[round(a, 5) for a in mapper.raw(float(x), float(y), frame_w, frame_h)] for x, y in pts]
                             await send_all({"type": "cal", "i": cal_job["i"], "ok": True, "edges": edges, "fw": frame_w, "fh": frame_h})
                             print(f"Kalibratie: rand van het speelveld gemeten ({len(edges)} punten), beeld: {CAL_EDGE_DEBUG_FILE}")
+                            set_field(cv2.convexHull(np.asarray(pts, np.float32)).reshape(-1, 2), (frame_w, frame_h))
+                            print("Speelveld vastgelegd: blokken worden nu alleen binnen het speelveld gezocht (R = hele camerabeeld).")
                             cal_job = None
                         elif elapsed >= CAL_POINT_TIMEOUT_S:
                             await send_all({"type": "cal", "i": cal_job["i"], "ok": False, "reason": why})
@@ -2092,6 +2310,11 @@ async def main(args):
                 np.hypot(o["center"][0] - c["center"][0], o["center"][1] - c["center"][1]) < c["r"] * 1.2 for c in chips)]
             blocks = block_tracker.update(objects, time.perf_counter(), mask, cv2.cvtColor(frame, cv2.COLOR_BGR2HSV))
             payload = build_payload(blocks, mapper, frame_w, frame_h, chips)
+            if keystate.pop("measure", False):
+                meter.toggle(time.perf_counter())
+            measured = meter.update(objects, blocks, time.perf_counter())
+            if measured is not None:
+                report_measurement(measured, meter)
 
             if args.debug and time.perf_counter() - last_debug >= 0.5:
                 last_debug = time.perf_counter()
@@ -2122,6 +2345,9 @@ async def main(args):
                 fps, fps_t, fps_n = fps_n / (now - fps_t), now, 0
 
             if preview:
+                if area is not None:  # outside the playing field: dimmed (not searched)
+                    frame[area == 0] = (frame[area == 0] * 0.3).astype(np.uint8)
+                    cv2.polylines(frame, [np.round(field["poly"]).astype(np.int32).reshape(-1, 1, 2)], True, (255, 200, 0), 2)
                 try:
                     draw_preview(frame, objects, payload, mapper, fps, len(clients), rejected)
                     draw_blocks(frame, blocks)
@@ -2136,7 +2362,14 @@ async def main(args):
                             f"{'  -> druk [ voor minder licht' if warn else ''}",
                             (20, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255) if warn else (0, 255, 0), 2)
                 cv2.imshow(WINDOW_CAMERA, frame)
-                cv2.imshow(WINDOW_MASK, mask_preview(mask, chip_masks))
+                mask_view = mask_preview(mask, chip_masks)
+                try:
+                    meter.draw(mask_view, time.perf_counter())  # recognition measurement (key M): progress and result
+                except (cv2.error, ValueError, OverflowError, TypeError) as e:
+                    if "meter" not in _draw_warned:
+                        _draw_warned.add("meter")
+                        print(f"Let op: meting tekenen mislukt, de meting loopt door ({str(e).splitlines()[0]})")
+                cv2.imshow(WINDOW_MASK, mask_view)
                 key = cv2.waitKey(1) & 0xFF
                 if window_closed() or (key != 255 and handle_key(key, exposure, reader, sensor, keystate)):
                     break
@@ -2172,6 +2405,10 @@ def parse_args():
     p.add_argument("--gain", type=float, default=None, help="versterking van de webcam (0 = geen)")
     p.add_argument("--camera-settings", action="store_true", help="instellingenvenster van de webcam openen (Windows)")
     p.add_argument("--no-chips", action="store_true", help="fiche-detectie uitschakelen (alleen het witte testobject)")
+    p.add_argument("--measure-blocks", type=int, default=MEASURE_BLOCKS,
+                   help=f"aantal blokken bij de herkenningsmeting (toets M, standaard {MEASURE_BLOCKS})")
+    p.add_argument("--measure-seconds", type=float, default=MEASURE_S,
+                   help=f"duur van de herkenningsmeting in seconden (standaard {MEASURE_S:g})")
     p.add_argument("--no-preview", action="store_true", default=not SHOW_PREVIEW,
                    help="geen OpenCV-vensters tonen")
     return p.parse_args()

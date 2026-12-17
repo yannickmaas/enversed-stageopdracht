@@ -1,0 +1,249 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}</style></head>
+<body>
+<script src="three.min.js"></script>
+<script>
+// Low-poly 3D models of the four Enversed Studios cases, rendered to sprite frames for Festivalcrew.
+// No white, grey or black surfaces: the camera of the installation would read those as blocks.
+const RW = 480, RH = 400;
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(RW, RH);
+renderer.setPixelRatio(1);
+renderer.setClearColor(0x000000, 0);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const VIEW_W = 150, VIEW_H = VIEW_W * RH / RW;
+function makeCamera() {
+  const cam = new THREE.OrthographicCamera(-VIEW_W / 2, VIEW_W / 2, VIEW_H / 2, -VIEW_H / 2, 1, 2000);
+  const el = THREE.MathUtils.degToRad(40), az = THREE.MathUtils.degToRad(-28), d = 600;
+  const target = new THREE.Vector3(0, 38, 0);
+  cam.position.set(target.x + d * Math.cos(el) * Math.sin(az), target.y + d * Math.sin(el), target.z + d * Math.cos(el) * Math.cos(az));
+  cam.lookAt(target);
+  return cam;
+}
+
+const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, metalness: 0.05, flatShading: true, ...o });
+function mesh(geo, mat, x = 0, y = 0, z = 0, parent) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  (parent || scene).add(m);
+  return m;
+}
+const box = (w, h, d, c, x, y, z, p) => mesh(new THREE.BoxGeometry(w, h, d), typeof c === 'object' ? c : M(c), x, y + h / 2, z, p);
+const cyl = (rt, rb, h, c, x, y, z, seg = 10, p) => mesh(new THREE.CylinderGeometry(rt, rb, h, seg), typeof c === 'object' ? c : M(c), x, y + h / 2, z, p);
+
+let scene;
+function baseScene() {
+  scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xf3ecff, 0x6a5a9a, 1.35));
+  const sun = new THREE.DirectionalLight(0xfff1dd, 2.1);
+  sun.position.set(-80, 160, 90);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 1, far: 500 });
+  sun.shadow.radius = 4;
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xc9b8ff, 0.6);
+  fill.position.set(90, 60, 40);
+  scene.add(fill);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.32 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+}
+
+// ---------- Sendcloud: parcel hub with conveyor ----------
+function sendcloud(t, lit) {
+  const P = 0xe0337a, PD = 0xa8235b, PL = 0xf0679c;
+  box(56, 4, 40, 0x6a4a9a, -14, 0, 0); // floor slab
+  box(50, 40, 34, P, -14, 4, 0); // building
+  box(54, 4, 38, PD, -14, 44, 0); // roof edge
+  box(46, 3, 30, PL, -14, 48, 0); // roof
+  // roller door with slats on the front (z+)
+  box(26, 28, 1.2, 0x5a1e3c, -18, 4, 17.2);
+  for (let i = 0; i < 7; i++) box(26, 1.6, 1.6, 0xc9467e, -18, 6 + i * 3.8, 17.6);
+  // Sendcloud cloud logo above the door
+  const cl = M(0xffd6e8);
+  for (const [x, y, r] of [[-26, 38, 3.2], [-21, 40, 4.2], [-15.5, 38, 3.2]]) mesh(new THREE.SphereGeometry(r, 10, 8), cl, x, y, 17.6).scale.z = 0.35;
+  box(11, 3.2, 1, cl, -21, 35.2, 17.6);
+  // roof sign with a lightning bolt
+  box(30, 12, 3, 0x2b1e4a, -14, 51, 4);
+  const bolt = new THREE.Shape();
+  [[0, 5], [-3, 0], [-0.5, 0], [-2, -5], [3, 1], [0.5, 1], [2, 5]].forEach(([x, y], i) => (i ? bolt.lineTo(x, y) : bolt.moveTo(x, y)));
+  mesh(new THREE.ExtrudeGeometry(bolt, { depth: 1, bevelEnabled: false }), M(lit ? 0xffe15a : 0xffc94a, { emissive: lit ? 0x806010 : 0x000000 }), -14, 57, 5.6);
+  // conveyor belt out of the door to the right, with rollers on legs
+  const belt = new THREE.Group();
+  belt.position.set(10, 0, 16);
+  scene.add(belt);
+  box(46, 3, 12, 0x3a2f5e, 21, 12, 0, belt);
+  for (const x of [4, 21, 38]) box(2, 12, 2, 0x5a4a8a, x, 0, -4, belt), box(2, 12, 2, 0x5a4a8a, x, 0, 4, belt);
+  // parcels moving along the belt
+  const cols = [0xffc94a, 0x19b3a6, 0x8c6bc8];
+  for (let i = 0; i < 3; i++) {
+    const k = (t + i / 3) % 1;
+    const s = 7 + (i % 2) * 2;
+    const b = box(s, s * 0.8, s, cols[i], 2 + k * 40, 15, 0, belt);
+    box(s + 0.4, s * 0.8 + 0.4, 1.4, 0x6a3a5a, 2 + k * 40, 15 - 0.2, 0, belt);
+  }
+  // stack of parcels left of the building
+  box(10, 9, 10, 0xffc94a, -48, 0, 12);
+  box(8, 7, 8, 0x19b3a6, -48, 9, 12);
+  box(9, 8, 9, 0x8c6bc8, -48, 0, 1);
+}
+
+// ---------- Alpheios: cleanroom pod ----------
+function alpheios(t, lit) {
+  const P = 0x8c6bc8, PD = 0x5a4390;
+  box(74, 4, 50, PD, 0, 0, 0); // plinth
+  box(68, 1, 44, 0x6f58b0, 0, 4, 0); // floor
+  // back wall (solid) and frame
+  box(68, 48, 2, 0x4a3878, 0, 4, -21);
+  const fr = M(0x6a50b0);
+  for (const [x, z] of [[-34, -22], [34, -22], [-34, 22], [34, 22]]) box(3, 50, 3, fr, x, 4, z);
+  box(71, 3, 3, fr, 0, 52, 22);
+  box(71, 3, 3, fr, 0, 52, -22);
+  box(3, 3, 47, fr, -34, 52, 0);
+  box(3, 3, 47, fr, 34, 52, 0);
+  // worker in a lavender cleanroom suit
+  const bob = Math.sin(t * Math.PI * 2) * 1;
+  const suit = M(0xb9a6e8);
+  cyl(5.5, 6.5, 20, suit, -4, 5 + bob, 2, 10);
+  mesh(new THREE.SphereGeometry(5.5, 12, 10), suit, -4, 30 + bob, 2);
+  box(7, 3, 2, 0x2b1e4a, -4, 29 + bob, 6.8); // visor
+  cyl(1.8, 1.8, 13, suit, -11, 12 + bob, 2, 8);
+  cyl(1.8, 1.8, 13, suit, 3, 12 + bob, 2, 8);
+  // a wafer table
+  box(16, 12, 10, 0x6a50b0, 14, 5, -6);
+  cyl(5, 5, 1, 0x19b3a6, 14, 17, -6, 16);
+  // glass walls (lavender, translucent)
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0xc8b8ff, transparent: true, opacity: 0.18, roughness: 0.1, metalness: 0, side: THREE.DoubleSide });
+  const gf = mesh(new THREE.BoxGeometry(68, 48, 0.6), glass, 0, 28, 22);
+  gf.castShadow = false;
+  const gl = mesh(new THREE.BoxGeometry(0.6, 48, 44), glass, -34, 28, 0);
+  gl.castShadow = false;
+  const gr = mesh(new THREE.BoxGeometry(0.6, 48, 44), glass, 34, 28, 0);
+  gr.castShadow = false;
+  // reflections on the front glass
+  const refl = M(0xe6dcff, { transparent: true, opacity: 0.22 });
+  for (const [x, w] of [[-24, 5], [-14, 2.5]]) {
+    const r = mesh(new THREE.BoxGeometry(w, 40, 0.4), refl, x, 30, 22.6);
+    r.rotation.z = -0.35;
+    r.castShadow = false;
+  }
+  // filter unit with a turning fan on the roof
+  box(46, 8, 30, 0x7a5fc0, 0, 54, 0);
+  const fan = new THREE.Group();
+  fan.position.set(0, 62.2, 0);
+  scene.add(fan);
+  cyl(8, 8, 1, 0x3b2c66, 0, -0.6, 0, 18, fan);
+  for (let i = 0; i < 4; i++) {
+    const bl = box(2.2, 0.8, 7, 0xb9a6e8, 0, 0, 3.5, fan);
+    bl.position.set(Math.sin((i * Math.PI) / 2) * 3.5, 0.4, Math.cos((i * Math.PI) / 2) * 3.5);
+    bl.rotation.y = (i * Math.PI) / 2;
+  }
+  fan.rotation.y = t * Math.PI * 2;
+  // status light: green = clean
+  mesh(new THREE.SphereGeometry(2.2, 10, 8), M(lit ? 0x9bffb0 : 0x4cc56b, { emissive: lit ? 0x2a8a40 : 0x145a24 }), 30, 46, 23.5);
+}
+
+// ---------- Windpark Krammer: wind turbine on a dike ----------
+function krammer(t, lit) {
+  const P = 0x19b3a6;
+  // water and dike
+  box(110, 3, 26, 0x2f6fb0, 0, 0, 16);
+  for (let i = 0; i < 3; i++) box(10, 0.8, 1.2, 0x7fb8f0, -40 + ((t * 30 + i * 37) % 90), 3, 16 + (i - 1) * 6);
+  const dike = new THREE.Shape();
+  dike.moveTo(-50, 0); dike.lineTo(-30, 12); dike.lineTo(30, 12); dike.lineTo(50, 0);
+  const dg = new THREE.ExtrudeGeometry(dike, { depth: 26, bevelEnabled: false });
+  mesh(dg, M(0x5e9b45), 0, 0, -26);
+  // tower (tapered)
+  cyl(2.2, 4.6, 62, M(P), 0, 12, -13, 12);
+  // nacelle and hub
+  box(8, 7, 16, 0x3fc7ba, 0, 73, -12);
+  mesh(new THREE.SphereGeometry(3.4, 12, 10), M(0x128a80), 0, 76.5, -3);
+  // rotor: three blades, turning (120 degrees per loop: the rotor looks the same every third of a turn)
+  const rotor = new THREE.Group();
+  rotor.position.set(0, 76.5, -1.5);
+  scene.add(rotor);
+  const blade = M(0x4fc9bd);
+  for (let i = 0; i < 3; i++) {
+    const arm = new THREE.Group();
+    arm.rotation.z = (i * Math.PI * 2) / 3;
+    rotor.add(arm);
+    const b = mesh(new THREE.BoxGeometry(3.6, 34, 1.2), blade, 0, 19, 0, arm);
+    b.geometry.translate(0, 0, 0);
+    const tip = mesh(new THREE.BoxGeometry(2, 4, 1), M(0xe8453c), 0, 37, 0, arm);
+  }
+  rotor.rotation.z = -t * ((Math.PI * 2) / 3);
+  // transformer box (the 'Stroomkast')
+  box(16, 18, 12, P, 22, 12, -10);
+  box(18, 2, 14, 0x128a80, 22, 30, -10);
+  const bolt = new THREE.Shape();
+  [[0, 5], [-3, 0], [-0.5, 0], [-2, -5], [3, 1], [0.5, 1], [2, 5]].forEach(([x, y], i) => (i ? bolt.lineTo(x, y) : bolt.moveTo(x, y)));
+  mesh(new THREE.ExtrudeGeometry(bolt, { depth: 0.8, bevelEnabled: false }), M(0xffc94a, { emissive: lit ? 0x806010 : 0 }), 22, 21, -3.8);
+}
+
+// ---------- Midpoint Brabant: truck on an inspection bay ----------
+function midpoint(t, lit) {
+  const Y = 0xffc94a;
+  box(100, 3, 44, 0x5a4a8a, 0, 0, 0); // bay floor
+  for (let i = 0; i < 5; i++) box(8, 0.6, 3, Y, -40 + i * 20, 3, 18); // floor markings
+  // frame: posts and a striped beam
+  const post = M(0x3a2f5e);
+  for (const [x, z] of [[-46, -18], [46, -18]]) box(4, 56, 4, post, x, 3, z);
+  for (let i = 0; i < 12; i++) box(8, 5, 5, i % 2 ? 0x2b1e4a : Y, -44 + i * 8, 59, -18);
+  // lift platform
+  box(80, 4, 26, 0x6f5fa6, 0, 3, 0);
+  // truck: trailer, cab, wheels
+  box(52, 26, 22, 0x3e8ed0, -10, 12, 0);
+  box(52, 2, 22.4, 0x5ba6e8, -10, 37, 0);
+  // red cross on the side of the trailer
+  box(5, 14, 1, 0xe8453c, -12, 18, 11.4);
+  box(14, 5, 1, 0xe8453c, -12, 22.5, 11.4);
+  // cab
+  box(18, 22, 22, 0xf26b3a, 26, 12, 0);
+  box(4, 10, 18, 0x5bb8e8, 35.2, 22, 0); // windscreen
+  box(12, 7, 0.6, 0x5bb8e8, 26, 24, 11.2); // side window
+  for (const [x, z] of [[-26, 11], [-26, -11], [-8, 11], [-8, -11], [28, 11], [28, -11]]) {
+    const w = cyl(5, 5, 4, 0x3a2f5e, x, 0, z, 14);
+    w.rotation.x = Math.PI / 2;
+    w.position.y = 11;
+    const hub = cyl(2, 2, 4.4, 0x8c7fb8, x, 0, z, 10);
+    hub.rotation.x = Math.PI / 2;
+    hub.position.y = 11;
+  }
+  // scan beam from the beam above, sweeping along the truck
+  const sx = -38 + ((Math.sin(t * Math.PI * 2) + 1) / 2) * 76;
+  const beam = mesh(new THREE.CylinderGeometry(1.5, 12, 22, 16, 1, true), M(0xffc94a, { transparent: true, opacity: lit ? 0.5 : 0.32, emissive: 0x806010, side: THREE.DoubleSide }), sx, 40, -6);
+  beam.castShadow = false;
+  box(8, 3, 8, 0xffe7a8, sx, 52, -12);
+  box(3, 3, 10, 0x3a2f5e, sx, 53, -17);
+  // VR headset icon on the beam
+  box(18, 8, 4, 0x2b1e4a, 0, 64, -18);
+  box(6, 4, 1, Y, -4, 66, -15.8);
+  box(6, 4, 1, Y, 4, 66, -15.8);
+  // checklist board
+  box(2, 26, 2, 0x3a2f5e, 52, 3, 10);
+  box(14, 18, 2, 0x2b1e4a, 52, 26, 10);
+  for (let i = 0; i < 3; i++) {
+    const on = lit || ((t * 3 + i * 0.4) % 3) < 2;
+    box(3, 3, 1, on ? 0x7bd389 : 0x5a4a8a, 47.5, 38 - i * 5, 11.4);
+    box(6, 1.4, 1, 0x8c7fb8, 54, 39 - i * 5, 11.4);
+  }
+}
+
+const MODELS = { sendcloud, alpheios, krammer, midpoint };
+window.renderFrame = (name, t, lit) => {
+  baseScene();
+  MODELS[name](t, lit);
+  renderer.render(scene, makeCamera());
+  return renderer.domElement.toDataURL('image/png');
+};
+window.__ready = true;
+</script>
+</body></html>

@@ -1,9 +1,9 @@
 /*
- * Festivalcrew – samengevoegd concept
- * Koppeling met camera_bridge.py (websocket, standaard ws://127.0.0.1:8765, aan te passen met ?bridge=):
- * herkent papieren blokken en regelt de kalibratie (toets K).
- * Overgenomen uit People Manager; de paar namen die de module van zijn oude game nodig heeft, staan bovenaan.
- * Moet vóór js/game.js geladen worden.
+ * Festivalcrew – merged concept
+ * Connection to camera_bridge.py (websocket, default ws://127.0.0.1:8765, change with ?bridge=):
+ * recognises paper blocks and handles the calibration (key K).
+ * Taken from People Manager; the few names the module needs from its old game are defined at the top.
+ * Must be loaded before src/game/festival.js.
  */
 // ===== Shared with People Manager: the camera link (camera_bridge.py), copied unchanged below. =====
 // It only needs these few names from its old game; the chip/plank parts of People Manager are not used here.
@@ -77,11 +77,19 @@ window.CAM = (() => {
   const VIS = DARK
     ? { line: '#3D8BFF', shade: 'rgba(5,10,20,.6)', held: '#6B7686' }
     : { line: '#2F7FD1', shade: 'rgba(34,52,79,.45)', held: '#9AA3AF' };
-  const CHIPS = {}; // fiches uitgeschakeld
+  const CHIPS = {}; // chips disabled
   const CHIP_GRACE = 2000,
     CHIP_PAD = 6,
     CHIP_POS_DB = 4,
     CHIP_ANG_DB = 4; // ms kept after loss; trigger margin; dead bands (canvas px / degrees)
+  // A white block that lies still is frozen in the game: camera noise must not shake it or make it blink.
+  const WALL_SETTLE_MS = 600, // after this long without real movement the wall is "settled"
+    WALL_MOVE_FRAC = 0.6, // settled: only moves when shifted more than 60% of its half short side (a real move)
+    WALL_SIZE_FRAC = 0.3, // ... or its size changes more than 30%
+    WALL_TURN_DB = 12, // ... or it turns more than 12 degrees
+    WALL_AVG_MS = 250, // incoming positions are averaged over about this long before they are compared
+    WALL_OVERLAP_IN = 0.2, // blocks may touch: overlap is only counted beyond 20% of the short side into each other
+    WALL_KEEP_MS = 1200; // a block that drops out of the camera image stays this long (a hand over it, a blink)
   const chips = new Map(); // bridge id -> {kind, b (block in the simulation), seen, held, wet}
   // ---- White blocks: walls ----
   // A wall does not choose a direction. A person who walks into it is stopped and walks along its edge;
@@ -1046,7 +1054,8 @@ window.CAM = (() => {
     const present = new Set(objs.map((o) => o.id));
     if (!calib) {
       for (const [id, c] of chips) if (!present.has(id)) c.seen = -Infinity;
-      for (const [id, w] of walls) if (!present.has(id)) w.seen = -Infinity;
+      // walls are kept a moment (WALL_KEEP_MS): a blinking detection must not make the block blink in the game
+      for (const [id, w] of walls) if (!present.has(id) && w.gone == null) w.gone = performance.now();
     }
     listeners.forEach((f) => {
       try {
@@ -1112,32 +1121,87 @@ window.CAM = (() => {
       if (gone) chips.delete(id);
     }
   }
+  // Do two rotated rectangles (x, y, hw, hh, ar) overlap? Separating axis test; each is shrunk a little so that
+  // blocks lying against each other do not count. Paper blocks cannot lie inside each other: such a shape is noise.
+  function wallsOverlap(a, b) {
+    const shrink = (r) => {
+      const d = WALL_OVERLAP_IN * Math.min(r.hw, r.hh);
+      return { x: r.x, y: r.y, hw: Math.max(1, r.hw - d), hh: Math.max(1, r.hh - d), c: Math.cos(r.ar), s: Math.sin(r.ar) };
+    };
+    const A = shrink(a),
+      B = shrink(b);
+    const dx = B.x - A.x,
+      dy = B.y - A.y;
+    for (const [ax, ay] of [[A.c, A.s], [-A.s, A.c], [B.c, B.s], [-B.s, B.c]]) {
+      const ra = A.hw * Math.abs(A.c * ax + A.s * ay) + A.hh * Math.abs(-A.s * ax + A.c * ay);
+      const rb = B.hw * Math.abs(B.c * ax + B.s * ay) + B.hh * Math.abs(-B.s * ax + B.c * ay);
+      if (Math.abs(dx * ax + dy * ay) > ra + rb) return false; // a gap on this axis
+    }
+    return true;
+  }
+  function overlapsOther(geo, self) {
+    for (const v of walls.values()) if (v !== self && v.x != null && wallsOverlap(geo, v)) return true;
+    return false;
+  }
   function syncWalls(now) {
     if (calib) return;
     for (const o of objs) {
       if (o.kind !== 'block') continue;
       let w = walls.get(o.id);
+      if (!w) {
+        // a new bridge id on the spot of a wall that is (just) lost: the same block, keep the wall as it is
+        for (const [id, v] of walls) {
+          const missing = v.gone != null || !objs.some((p) => p.id === id);
+          if (missing && Math.hypot(o.x - v.x, o.y - v.y) < Math.max(v.hh, 0.5 * v.hw) && Math.abs(o.hw - v.hw) < 0.4 * v.hw) {
+            walls.delete(id);
+            walls.set(o.id, v);
+            w = v;
+            break;
+          }
+        }
+      }
       const fresh = !w;
       if (!w) {
+        // a new block inside (or over) a block that is already there cannot be real: ignore it
+        if (overlapsOther(o, null)) continue;
         w = {};
         walls.set(o.id, w);
       }
-      // dead bands: small detection noise must not shake the wall
-      if (
-        fresh ||
-        Math.hypot(o.x - w.x, o.y - w.y) > CHIP_POS_DB ||
-        Math.abs(o.hw - w.hw) > CHIP_POS_DB ||
-        Math.abs(o.hh - w.hh) > CHIP_POS_DB ||
-        angDiff(((o.ar * 180) / Math.PI) * 2, ((w.ar * 180) / Math.PI) * 2) / 2 > CHIP_ANG_DB
-      ) {
+      w.gone = null;
+      // running average of what the camera sees: noise averages out, a real move comes through within ~0.5 s
+      const k = fresh || !w.avg ? 1 : 1 - Math.exp(-Math.max(1, now - w.avgT) / WALL_AVG_MS);
+      if (!w.avg) w.avg = { x: o.x, y: o.y, hw: o.hw, hh: o.hh, c2: Math.cos(2 * o.ar), s2: Math.sin(2 * o.ar) };
+      const m = w.avg;
+      m.x += (o.x - m.x) * k;
+      m.y += (o.y - m.y) * k;
+      m.hw += (o.hw - m.hw) * k;
+      m.hh += (o.hh - m.hh) * k;
+      m.c2 += (Math.cos(2 * o.ar) - m.c2) * k;
+      m.s2 += (Math.sin(2 * o.ar) - m.s2) * k;
+      m.ar = Math.atan2(m.s2, m.c2) / 2; // 0 and 180 degrees are the same rectangle
+      w.avgT = now;
+      const settled = !fresh && now - w.still >= WALL_SETTLE_MS;
+      const shift = fresh ? Infinity : Math.hypot(m.x - w.x, m.y - w.y),
+        size = fresh ? Infinity : Math.max(Math.abs(m.hw - w.hw) / w.hw, Math.abs(m.hh - w.hh) / w.hh),
+        turn = fresh ? Infinity : angDiff(((m.ar * 180) / Math.PI) * 2, ((w.ar * 180) / Math.PI) * 2) / 2;
+      // a real move: clearly shifted, resized or turned (camera noise stays well below this)
+      const real = fresh || shift > WALL_MOVE_FRAC * Math.min(w.hw, w.hh) || size > WALL_SIZE_FRAC || turn > WALL_TURN_DB;
+      if (real) w.still = now; // settles again WALL_SETTLE_MS after the last real move
+      // while it is being put down: follow with the small dead bands; once settled: only a real move counts
+      let move = settled
+        ? real
+        : fresh || shift > CHIP_POS_DB || Math.abs(m.hw - w.hw) > CHIP_POS_DB || Math.abs(m.hh - w.hh) > CHIP_POS_DB || turn > CHIP_ANG_DB;
+      // a move that would push it into another block is noise as well: the wall stays where it is
+      if (move && !fresh && overlapsOther(m, w)) move = false;
+      if (move) {
         Object.assign(w, {
-          x: o.x,
-          y: o.y,
-          hw: o.hw,
-          hh: o.hh,
-          ar: o.ar,
-          cs: Math.cos(o.ar),
-          sn: Math.sin(o.ar),
+          x: m.x,
+          y: m.y,
+          hw: m.hw,
+          hh: m.hh,
+          ar: m.ar,
+          cs: Math.cos(m.ar),
+          sn: Math.sin(m.ar),
         });
         if (fresh) w.born = now;
         wallsVer++;
@@ -1149,7 +1213,7 @@ window.CAM = (() => {
   }
   function updateWalls(now) {
     for (const [id, w] of walls)
-      if (now - w.seen > CHIP_GRACE || calib) {
+      if (calib || (w.gone != null && now - w.gone > WALL_KEEP_MS) || now - w.seen > CHIP_GRACE) {
         walls.delete(id);
         wallsVer++;
         if (!calib) touch(true); /* taking a block away is play too */

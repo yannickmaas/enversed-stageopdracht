@@ -1,0 +1,211 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}</style></head>
+<body>
+<script src="three.min.js"></script>
+<script>
+// 3D models of the fixed obstacles of Festivalcrew (Foodtruck, Toiletten, Merch, Hek), rendered in the same projection
+// as the game: the ground is seen straight from above and height goes straight up the screen (1 game px per unit).
+// The model stands exactly on the obstacle's footprint, which is where visitors bump into it.
+// No white, grey or black surfaces: the camera of the installation would read those as blocks.
+const PX = 2; // sprite pixels per game px
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setClearColor(0x000000, 0);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.05, flatShading: true, ...o });
+let scene, root;
+function mesh(geo, mat, x = 0, y = 0, z = 0, p) {
+  const m = new THREE.Mesh(geo, typeof mat === 'object' && !mat.isMaterial ? M(mat) : typeof mat === 'number' ? M(mat) : mat);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  m.frustumCulled = false;
+  (p || root).add(m);
+  return m;
+}
+// box with its bottom at y; x = right on the field, z = down on the field (towards the viewer), y = up
+const box = (w, h, d, c, x, y, z, p) => mesh(new THREE.BoxGeometry(w, h, d), c, x, y + h / 2, z, p);
+const cyl = (rt, rb, h, c, x, y, z, seg = 12, p) => mesh(new THREE.CylinderGeometry(rt, rb, h, seg), c, x, y + h / 2, z, p);
+
+function baseScene(withGround) {
+  scene = new THREE.Scene();
+  root = new THREE.Group();
+  scene.add(root);
+  scene.add(new THREE.HemisphereLight(0xf3ecff, 0x6a5a9a, 1.35));
+  const sun = new THREE.DirectionalLight(0xfff1dd, 2.0);
+  sun.position.set(-90, 170, -70); // upper left: the shadow falls to the lower right, as in the game
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -180, right: 180, top: 180, bottom: -180, near: 1, far: 600 });
+  sun.shadow.radius = 3;
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xd9ccff, 1.0);
+  fill.position.set(80, 60, 120);
+  scene.add(fill);
+  if (withGround) {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.ShadowMaterial({ opacity: 0.3 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    ground.frustumCulled = false;
+    scene.add(ground);
+  }
+}
+const hex = (s) => parseInt(s.slice(1), 16);
+const sh = (c, k) => {
+  const f = (v) => Math.max(0, Math.min(255, Math.round(v * k)));
+  return (f(c >> 16) << 16) | (f((c >> 8) & 255) << 8) | f(c & 255);
+};
+
+// ---------- Foodtruck: footprint 220 x 92 ----------
+function foodtruck(o) {
+  const C = hex(o.col), hw = o.hw, hh = o.hh;
+  const cabW = 52, bodyX0 = -hw, bodyX1 = hw - cabW;
+  // wheels (dark purple, not black)
+  for (const x of [-hw + 34, bodyX1 - 30, hw - 26]) for (const z of [-hh + 2, hh - 2]) {
+    const w = cyl(9, 9, 8, 0x3a2a5c, x, 0, z, 14);
+    w.rotation.x = Math.PI / 2;
+    w.position.y = 9;
+  }
+  box(hw * 2 - 6, 8, hh * 2 - 10, sh(C, 0.5), 0, 4, 0); // chassis
+  // body (kitchen box)
+  const bw = bodyX1 - bodyX0;
+  box(bw, 30, hh * 2, C, bodyX0 + bw / 2, 10, 0);
+  box(bw + 2, 3, hh * 2 + 2, sh(C, 0.75), bodyX0 + bw / 2, 40, 0); // roof edge
+  box(bw - 8, 2, hh * 2 - 8, sh(C, 1.18), bodyX0 + bw / 2, 43, 0); // roof
+  // roof vents and gas bottle
+  box(16, 5, 14, 0xffc94a, bodyX0 + 30, 45, -hh / 3);
+  box(16, 5, 14, 0xffc94a, bodyX0 + 60, 45, -hh / 3);
+  cyl(5, 5, 8, 0xe0337a, bodyX1 - 18, 45, -hh / 3, 10);
+  // serving hatch on the front (towards the viewer) with a striped awning and a counter
+  const hx = bodyX0 + 18, hwid = bw - 36;
+  box(hwid, 14, 1.5, 0x7a3fa0, hx + hwid / 2, 20, hh + 0.5);
+  box(hwid + 4, 2.5, 8, 0xffd34d, hx + hwid / 2, 18, hh + 4); // counter
+  for (let i = 0; i < 8; i++) {
+    const a = box(hwid / 8 + 0.2, 1.5, 12, i % 2 ? 0xffc94a : 0xe0337a, hx + hwid / 16 + (i * hwid) / 8, 34, hh + 6);
+    a.rotation.x = -0.45;
+  }
+  // menu board and a burger sign on the roof
+  box(26, 18, 3, 0x5a3a8a, bodyX0 + 18, 47, -hh / 3 + 6);
+  box(18, 4, 3.2, 0xf26b3a, bodyX0 + 18, 49, -hh / 3 + 6);
+  box(19, 3, 3.2, 0x7bd389, bodyX0 + 18, 54, -hh / 3 + 6);
+  box(18, 4, 3.2, 0xf2a03a, bodyX0 + 18, 58, -hh / 3 + 6);
+  // cab with windscreen
+  box(cabW - 4, 24, hh * 2 - 6, sh(C, 0.9), hw - cabW / 2, 10, 0);
+  box(cabW - 18, 10, hh * 2 - 8, sh(C, 0.9), hw - cabW / 2 - 7, 34, 0);
+  box(2, 9, hh * 2 - 14, 0x5fb4e6, hw - cabW / 2 + 7.5, 34.5, 0);
+  box(cabW - 22, 8, 1.2, 0x5fb4e6, hw - cabW / 2 - 7, 35, hh - 3.5);
+  box(4, 4, 4, 0xffd34d, hw - 3, 14, hh - 10); // headlight
+  return 64;
+}
+
+// ---------- Toiletten: footprint 124 x 148, two rows of cabins ----------
+function toiletten(o) {
+  const C = hex(o.col), hw = o.hw, hh = o.hh, n = 3, cw = (hw * 2) / n, rows = 2, cd = (hh * 2) / rows;
+  box(hw * 2, 3, hh * 2, sh(C, 0.55), 0, 0, 0); // platform
+  for (let r = 0; r < rows; r++)
+    for (let i = 0; i < n; i++) {
+      const x = -hw + cw * (i + 0.5), z = -hh + cd * (r + 0.5), front = r === rows - 1;
+      box(cw - 3, 40, cd - 4, i % 2 ? C : sh(C, 1.1), x, 3, z); // cabin
+      box(cw - 1, 3, cd - 2, sh(C, 0.7), x, 43, z); // roof rim
+      const roof = box(cw - 6, 3, cd - 8, sh(C, 1.3), x, 46, z);
+      cyl(2, 2, 7, 0x3a2a5c, x + cw / 4, 46, z - cd / 4, 8); // vent pipe
+      if (front) {
+        box(cw - 12, 32, 1.2, sh(C, 0.85), x, 5, z + cd / 2 - 1.4); // door
+        box(cw - 18, 2, 1.4, sh(C, 1.25), x, 28, z + cd / 2 - 1.2); // vent slot
+        box(4, 2.5, 1.5, i === 1 ? 0xe0337a : 0x7bd389, x + cw / 2 - 12, 30, z + cd / 2 - 0.4); // free / occupied
+      }
+    }
+  // WC sign on the roof
+  box(34, 14, 3, 0x19b3a6, 0, 49, -cd / 2 + 6);
+  return 49;
+}
+
+// ---------- Merch: footprint 120 x 84, tent with a striped roof ----------
+function merch(o) {
+  const C = hex(o.col), hw = o.hw, hh = o.hh;
+  box(hw * 2, 2, hh * 2, sh(C, 0.5), 0, 0, 0); // floor
+  // back wall and counter at the front
+  box(hw * 2 - 6, 26, 4, sh(C, 0.7), 0, 2, -hh + 4);
+  box(hw * 2 - 8, 14, 12, sh(C, 0.85), 0, 2, hh - 8);
+  box(hw * 2 - 4, 2, 14, 0xffd34d, 0, 16, hh - 8);
+  // t-shirts on the counter and a rack
+  const tees = [0x19b3a6, 0xffc94a, 0x8c6bc8, 0xf26b3a, 0x3e8ed0];
+  for (let i = 0; i < 5; i++) box(12, 2 + (i % 2), 9, tees[i], -hw + 18 + i * 21, 18, hh - 8);
+  for (let i = 0; i < 4; i++) box(10, 14, 1.5, tees[(i + 2) % 5], -hw + 30 + i * 20, 10, -hh + 8);
+  // posts
+  for (const x of [-hw + 3, hw - 3]) for (const z of [-hh + 3, hh - 3]) box(3, 30, 3, 0x6a4a9a, x, 2, z);
+  // pyramid roof with stripes: each side split into wedges from the apex, alternating colours
+  const roofH = 16, y0 = 32, rx = hw + 3, rz = hh + 3, K = 4;
+  const corners = [[-rx, -rz], [rx, -rz], [rx, rz], [-rx, rz]];
+  const pos = [[], []];
+  for (let f = 0; f < 4; f++) {
+    const [ax, az] = corners[f], [bx, bz] = corners[(f + 1) % 4];
+    for (let k = 0; k < K; k++) {
+      const t0 = k / K, t1 = (k + 1) / K;
+      pos[(f + k) % 2].push(0, y0 + roofH, 0, ax + (bx - ax) * t1, y0, az + (bz - az) * t1, ax + (bx - ax) * t0, y0, az + (bz - az) * t0);
+    }
+  }
+  pos.forEach((p, i) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    g.computeVertexNormals();
+    mesh(g, M(i ? 0xffd34d : C, { side: THREE.DoubleSide }), 0, 0, 0);
+  });
+  // valance along the front edge
+  for (let i = 0; i < 12; i++) box((hw * 2 + 4) / 12, 5, 1, i % 2 ? C : 0xffd34d, -hw - 2 + ((hw * 2 + 4) / 12) * (i + 0.5), 27, hh + 2);
+  // flag on top
+  box(1.2, 10, 1.2, 0x3a2a5c, 0, 32 + roofH, 0);
+  box(10, 6, 1, 0x19b3a6, 5, 36 + roofH, 0);
+  return 32;
+}
+
+// ---------- Hek: footprint 230 x 18, crowd barrier panels with a banner ----------
+function hek(o) {
+  const C = hex(o.col), hw = o.hw, hh = o.hh, N = 5, pw = (hw * 2) / N;
+  const G = new THREE.Group();
+  G.rotation.y = -o.a; // game rotates clockwise on screen; three's y-rotation is the other way round in this view
+  root.add(G);
+  for (let i = 0; i < N; i++) {
+    const x = -hw + pw * (i + 0.5);
+    box(pw - 2, 3, hh * 2, sh(C, 0.6), x, 0, 0, G); // foot
+    box(2.4, 26, 2.4, sh(C, 0.75), x - pw / 2 + 2, 3, 0, G); // posts
+    box(2.4, 26, 2.4, sh(C, 0.75), x + pw / 2 - 2, 3, 0, G);
+    box(pw - 2, 2.4, 2.4, C, x, 27, 0, G); // top rail
+    box(pw - 2, 2.4, 2.4, C, x, 5, 0, G); // bottom rail
+    box(pw - 6, 15, 1.2, i % 2 ? 0x7b5cd6 : 0x3e8ed0, x, 9, 1.4, G); // banner (cool colours: wood-coloured jenga blocks must not match)
+    box(pw - 6, 3, 1.3, sh(C, 0.55), x, 15, 1.5, G);
+  }
+  return 29;
+}
+
+const MODELS = { Foodtruck: foodtruck, Toiletten: toiletten, Merch: merch, Hek: hek };
+
+// Render one obstacle. Returns { url, ox, oy, w, h, top } in game px: draw the image at (o.x - ox, o.y - oy).
+window.renderObstacle = function (o, withGround) {
+  baseScene(withGround);
+  const top = MODELS[o.n](o);
+  // bounds of the rotated footprint
+  const c = Math.abs(Math.cos(o.a)), s = Math.abs(Math.sin(o.a));
+  const ex = o.hw * c + o.hh * s, ey = o.hw * s + o.hh * c, pad = 10, Hmax = 70;
+  const left = -ex - pad, right = ex + pad + 34, up = ey + Hmax + pad, down = ey + pad + 30;
+  const w = Math.ceil((right - left) * PX), h = Math.ceil((up + down) * PX);
+  renderer.setSize(w, h);
+  // camera straight above, then a shear so that height goes up the screen by 1 unit per unit
+  const cam = new THREE.OrthographicCamera(left, right, up, -down, 1, 1000);
+  cam.position.set(0, 500, 0);
+  cam.up.set(0, 0, -1);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+  const S = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 1, 500, 0, 0, 1, 0, 0, 0, 0, 1);
+  cam.projectionMatrix.multiply(S);
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  cam.updateProjectionMatrix = () => {};
+  renderer.render(scene, cam);
+  return { url: renderer.domElement.toDataURL('image/png'), ox: -left, oy: up, w: w / PX, h: h / PX, top };
+};
+window.__ready = true;
+</script>
+</body></html>

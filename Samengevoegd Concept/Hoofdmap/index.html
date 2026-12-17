@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta
       name="description"
-      content="Festivalcrew – prototype van het samengevoegde concept: leid bezoekers met hekken naar het hoofdpodium en kies als crew."
+      content="Festivalcrew: leid festivalbezoekers met blokken langs de stands naar het hoofdpodium."
     />
-    <title>Festivalcrew – samengevoegd concept</title>
+    <title>Festivalcrew</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%AA%3C/text%3E%3C/svg%3E"
@@ -20,24 +20,25 @@
     <link rel="stylesheet" href="css/style.css" />
   </head>
   <body>
-    <nav id="tabs" role="tablist" aria-label="Festivalcrew">
-      <button role="tab" data-t="spelen" aria-selected="true">Spelen</button>
-      <button role="tab" data-t="uitleg" aria-selected="false">Uitleg</button>
-      <button role="tab" data-t="resultaat" aria-selected="false">Resultaat</button>
-    </nav>
-
     <div id="stage">
       <canvas
         id="c"
         width="792"
         height="1152"
-        aria-label="Festivalcrew: speel met papieren blokken; kies bij meldingen met touch"
+        aria-label="Festivalcrew: leid bezoekers met blokken langs de stands naar de finish"
       ></canvas>
-      <section id="panel" hidden></section>
     </div>
 
-    <!-- camera.js moet vóór game.js geladen worden -->
-    <script src="js/camera.js"></script>
-    <script src="js/game.js"></script>
+    <!-- no whitespace inside: camera.js writes the status into the last child -->
+    <div id="camStatus" data-s="off" role="status" title="Koppeling met camera_bridge.py (ws://127.0.0.1:8765)"><i></i><span>Camera niet verbonden</span></div>
+
+    <!-- order: libraries, camera (before the game), game rules, Phaser scene, start -->
+    <script src="lib/phaser.min.js"></script>
+    <script src="src/camera/camera.js"></script>
+    <script src="src/game/case_sprites.js"></script>
+    <script src="src/game/obstacle_sprites.js"></script>
+    <script src="src/game/festival.js"></script>
+    <script src="src/scenes/FestivalScene.js"></script>
+    <script src="src/main.js"></script>
   </body>
 </html>
